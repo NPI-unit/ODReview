@@ -1,0 +1,231 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>ODReview Tauri demo</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root {
+  --bg:#FAFBFC; --panel:#FFFFFF; --bar:#F2F4F7; --side:rgba(242,244,247,.72); --fg:#1A2233; --fg2:#5A6577; --muted:#616B7C;
+  --border:#E3E7EE; --accent:#2161D9; --soft:#E9EFFB; --on:#FFFFFF; --warn:#975E0C; --ok:#1B7A4D; --hover:#F3F3F5;
+  --shadow:0 18px 50px rgba(10,20,40,.18);
+  font: 13px/1.35 -apple-system, "SF Pro Text", "Segoe UI Variable", system-ui, sans-serif;
+  color-scheme: light;
+}
+:root.dark {
+  --bg:#1B2330; --panel:#1F2837; --bar:#181F2B; --side:rgba(24,31,43,.72); --fg:#E8ECF2; --fg2:#98A2B3; --muted:#969DAA;
+  --border:#364152; --accent:#5B9CFF; --soft:#25344B; --on:#1B2330; --warn:#F5A742; --ok:#4CC596; --hover:#293241;
+  --shadow:0 18px 50px rgba(0,0,0,.5);
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { margin: 0; height: 100%; background: transparent; color: var(--fg); }
+body { display: grid; grid-template-rows: 52px 1fr 28px; overflow: hidden; }
+body, .bar, .side, .main, .insp, .status, .pal { transition: background-color .25s, color .25s, border-color .25s; }
+button, input, select { font: inherit; color: inherit; }
+
+.bar { display: flex; align-items: center; gap: 12px; padding: 0 14px 0 84px; background: var(--bar); border-bottom: 1px solid var(--border); }
+.bar .title b { display: block; font-size: 13px; } .bar .title span { font-size: 11px; color: var(--fg2); }
+.seg { position: relative; display: flex; padding: 2px; border-radius: 8px; background: var(--border); margin-left: 18px; }
+.seg button { position: relative; z-index: 1; height: 28px; padding: 0 13px; border: 0; background: none; color: var(--fg2); font-size: 12px; border-radius: 6px; cursor: pointer; }
+.seg button.on { color: var(--fg); font-weight: 600; }
+.seg .knob { position: absolute; top: 2px; height: 28px; border-radius: 6px; background: var(--panel); box-shadow: 0 1px 2px rgba(0,0,0,.15); transition: left .2s cubic-bezier(.2,.8,.2,1), width .2s; }
+.grow { flex: 1; }
+.find { width: 280px; height: 30px; display: flex; align-items: center; gap: 8px; padding: 0 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); color: var(--muted); font-size: 12px; cursor: pointer; }
+.find kbd { margin-left: auto; font: 11px inherit; border: 1px solid var(--border); border-radius: 4px; padding: 0 5px; }
+.primary { height: 32px; padding: 0 16px; border: 0; border-radius: 8px; background: var(--accent); color: var(--on); font-weight: 600; font-size: 12px; cursor: pointer; transition: filter .12s, transform .08s; }
+.primary:hover { filter: brightness(1.08); } .primary:active { transform: scale(.97); }
+.toggle { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--fg2); }
+.toggle input { appearance: none; width: 34px; height: 20px; border-radius: 10px; background: var(--border); position: relative; cursor: pointer; transition: background .2s; }
+.toggle input::after { content: ""; position: absolute; left: 2px; top: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.3); transition: left .2s; }
+.toggle input:checked { background: var(--accent); } .toggle input:checked::after { left: 16px; }
+
+.body { display: grid; grid-template-columns: 250px 1fr 320px; min-height: 0; }
+.side { background: var(--side); backdrop-filter: blur(20px); border-right: 1px solid var(--border); padding: 10px 8px; overflow: auto; }
+.cap { font-size: 11px; font-weight: 600; color: var(--muted); padding: 4px 8px 6px; letter-spacing: .04em; }
+.row { position: relative; height: 30px; display: flex; align-items: center; gap: 8px; padding: 0 10px; border-radius: 6px; cursor: default; }
+.row:hover { background: var(--hover); }
+.row.on { background: var(--soft); color: var(--accent); font-weight: 600; }
+.row .tag { margin-left: auto; font-size: 11px; color: var(--warn); font-weight: 400; }
+.dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+.dot.done { background: var(--ok); } .dot.run { background: var(--accent); } .dot.wait { border: 1.5px solid var(--muted); }
+
+.main { display: grid; grid-template-rows: 34px 1fr; min-width: 0; background: var(--panel); }
+.tabs { display: flex; gap: 2px; align-items: flex-end; padding: 0 8px; background: var(--bar); border-bottom: 1px solid var(--border); }
+.tabs button { height: 30px; padding: 0 14px; border: 0; background: none; color: var(--fg2); font-size: 12px; border-radius: 7px 7px 0 0; cursor: pointer; }
+.tabs button.on { background: var(--panel); color: var(--fg); font-weight: 600; border: 1px solid var(--border); border-bottom-color: var(--panel); margin-bottom: -1px; }
+.view { position: relative; overflow: hidden; background: #ECE5DC; cursor: grab; }
+.view svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.view ellipse.n { cursor: pointer; transition: transform .12s; transform-box: fill-box; transform-origin: center; }
+.view g:hover ellipse { transform: scale(1.08); }
+.view .hint { position: absolute; right: 12px; bottom: 12px; font-size: 11px; color: var(--fg2); background: var(--panel); opacity: .92; border-radius: 8px; padding: 6px 10px; }
+.pane { display: grid; place-items: center; color: var(--fg2); }
+
+.insp { background: var(--panel); border-left: 1px solid var(--border); overflow: auto; }
+.insp > header { height: 34px; display: flex; align-items: center; padding: 0 14px; background: var(--bar); border-bottom: 1px solid var(--border); font-size: 12px; font-weight: 600; }
+details { border-bottom: 1px solid var(--border); }
+summary { list-style: none; height: 36px; display: flex; align-items: center; gap: 8px; padding: 0 12px; font-size: 12px; font-weight: 600; cursor: pointer; }
+summary:hover { background: var(--hover); }
+summary::before { content: "›"; color: var(--fg2); font-size: 16px; transition: transform .18s; }
+details[open] summary::before { transform: rotate(90deg); }
+details .in { padding: 2px 14px 14px; display: grid; gap: 8px; animation: open .22s ease-out; }
+@keyframes open { from { opacity: 0; transform: translateY(-4px); } }
+.small { display: flex; justify-content: space-between; font-size: 11px; color: var(--fg2); }
+.range { position: relative; height: 22px; }
+.range input { position: absolute; inset: 0; width: 100%; appearance: none; background: none; pointer-events: none; margin: 0; }
+.range input::-webkit-slider-thumb { appearance: none; pointer-events: auto; width: 16px; height: 16px; border-radius: 50%; background: #fff; border: 1px solid var(--border); box-shadow: 0 1px 3px rgba(0,0,0,.3); cursor: pointer; }
+.range .track { position: absolute; left: 0; right: 0; top: 9px; height: 4px; border-radius: 2px; background: var(--border); }
+.range .fill { position: absolute; top: 9px; height: 4px; border-radius: 2px; background: var(--accent); }
+.hist { position: relative; height: 90px; display: flex; align-items: flex-end; gap: 2px; border-bottom: 1px solid var(--border); }
+.hist i { flex: 1; border-radius: 2px 2px 0 0; background: var(--accent); opacity: .8; transition: background .15s; }
+.hist i.pos { background: var(--warn); }
+.hist .th { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--warn); }
+input[type=range].plain { width: 100%; accent-color: var(--accent); }
+select { width: 100%; height: 30px; border: 1px solid var(--border); border-radius: 7px; background: var(--panel); padding: 0 8px; }
+
+.status { display: flex; align-items: center; gap: 18px; padding: 0 14px; font-size: 11px; color: var(--fg2); background: var(--bar); border-top: 1px solid var(--border); }
+.prog { width: 140px; height: 4px; border-radius: 2px; background: var(--border); overflow: hidden; }
+.prog i { display: block; height: 100%; background: var(--accent); transition: width .3s cubic-bezier(.2,.8,.2,1); }
+
+.scrim { position: fixed; inset: 0; background: rgba(0,0,0,.12); display: none; }
+.scrim.open { display: block; }
+.pal { position: absolute; left: 50%; top: 70px; width: 480px; transform: translateX(-50%); background: var(--panel); border: 1px solid var(--border); border-radius: 12px; box-shadow: var(--shadow); padding: 6px; animation: pop .16s cubic-bezier(.2,.8,.2,1); }
+@keyframes pop { from { opacity: 0; transform: translateX(-50%) scale(.96); } }
+.pal input { width: 100%; height: 40px; border: 0; outline: 0; background: transparent; font-size: 14px; padding: 0 10px; border-bottom: 1px solid var(--border); }
+.pal .it { height: 32px; display: flex; align-items: center; justify-content: space-between; padding: 0 10px; border-radius: 7px; font-size: 13px; }
+.pal .it.sel { background: var(--soft); } .pal .it kbd { color: var(--muted); font: 12px inherit; }
+</style>
+</head>
+<body>
+<div class="bar" data-tauri-drag-region>
+  <div class="title" data-tauri-drag-region><b>Ref sandbox</b><span>FE01R3_002, round 1 of 3</span></div>
+  <div class="seg" id="seg"><div class="knob"></div>
+    <button class="on">Select</button><button>Draw</button><button>I₀ field</button></div>
+  <div class="grow" data-tauri-drag-region></div>
+  <label class="toggle">Dark <input type="checkbox" id="dark"></label>
+  <button class="find" id="find"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/></svg>Search or run a command<kbd>⌘K</kbd></button>
+  <button class="primary" id="confirm">Confirm image</button>
+</div>
+
+<div class="body">
+  <nav class="side" aria-label="Images">
+    <div class="cap">IMAGES</div>
+    <div id="list"></div>
+  </nav>
+  <main class="main">
+    <div class="tabs" role="tablist"><button class="on" data-p="img">Image</button><button data-p="pipe">Pipeline</button><button data-p="cells">Cells table</button></div>
+    <div class="view" id="img"><svg id="svg" aria-label="Sample image with nuclei" role="img"><g id="stage"></g></svg>
+      <div class="hint">Click a nucleus to confirm it. Drag to pan, scroll to zoom.</div></div>
+    <div class="pane" id="pipe" hidden>Pipeline editor</div>
+    <div class="pane" id="cells" hidden>Cells table</div>
+  </main>
+  <aside class="insp" aria-label="Inspector">
+    <header>Inspector</header>
+    <details open><summary>Nucleus size</summary><div class="in">
+      <div class="range"><div class="track"></div><div class="fill" id="rf"></div>
+        <input type="range" id="lo" min="1" max="25" step=".5" value="4" aria-label="Minimum diameter">
+        <input type="range" id="hi" min="1" max="25" step=".5" value="14.5" aria-label="Maximum diameter"></div>
+      <div class="small"><span id="lov"></span><span id="hiv"></span></div></div></details>
+    <details open><summary>OD of confirmed nuclei</summary><div class="in">
+      <div class="hist" id="hist"><div class="th" id="th"></div></div>
+      <input class="plain" type="range" id="thr" min="0" max=".6" step=".01" value=".2" aria-label="OD threshold">
+      <div class="small"><span>0.0</span><span id="thv" style="color: var(--warn)"></span><span>0.6</span></div></div></details>
+    <details><summary>Classes</summary><div class="in"><label for="cls" class="small">Schema</label>
+      <select id="cls"><option>pos / neg</option><option>Ki67 0 to 3+</option></select></div></details>
+    <details><summary>I₀ fields</summary><div class="in"><div class="small">Ring per cell, inner 2 µm, outer 6 µm</div></div></details>
+  </aside>
+</div>
+
+<div class="status"><span id="cnt"></span><span id="open"></span><div class="prog"><i id="pg"></i></div><span class="grow"></span><span id="zoom">Zoom 100 %</span></div>
+
+<div class="scrim" id="scrim"><div class="pal" role="dialog" aria-label="Command palette">
+  <input id="q" placeholder="Search or run a command" aria-label="Command"><div id="cmds"></div></div></div>
+
+<script>
+const $ = (s) => document.querySelector(s);
+const IMAGES = [["FE01R3_001","done","26 open"],["FE01R3_002","run",""],["FE01R3_003","done",""],["Control positive 2_026","wait","19 open"],
+  ["1g6j-1_028","wait","⟲"],["v7e5-2_029","done",""],["FE02R3-20x_010","done",""],["FE02R3-20x_011","wait",""]];
+let cur = 1;
+function drawList() {
+  $("#list").innerHTML = IMAGES.map(([n, s, t], i) =>
+    `<div class="row ${i === cur ? "on" : ""}" data-i="${i}"><span class="dot ${s}"></span>${n}<span class="tag">${t}</span></div>`).join("");
+}
+$("#list").onclick = (e) => { const r = e.target.closest(".row"); if (r) { cur = +r.dataset.i; drawList(); } };
+drawList();
+
+// segmented control with sliding knob
+const seg = $("#seg"), knob = seg.querySelector(".knob");
+function placeKnob() { const b = seg.querySelector("button.on"); knob.style.left = b.offsetLeft + "px"; knob.style.width = b.offsetWidth + "px"; }
+seg.onclick = (e) => { if (e.target.tagName !== "BUTTON") return; seg.querySelectorAll("button").forEach(b => b.classList.toggle("on", b === e.target)); placeKnob(); };
+requestAnimationFrame(placeKnob);
+
+// theme
+const mq = matchMedia("(prefers-color-scheme: dark)");
+$("#dark").checked = mq.matches; document.documentElement.classList.toggle("dark", mq.matches);
+$("#dark").onchange = (e) => { document.documentElement.classList.toggle("dark", e.target.checked); draw(); };
+
+// tabs
+document.querySelectorAll(".tabs button").forEach(b => b.onclick = () => {
+  document.querySelectorAll(".tabs button").forEach(x => x.classList.toggle("on", x === b));
+  ["img", "pipe", "cells"].forEach(id => $("#" + id).hidden = id !== b.dataset.p);
+});
+
+// nuclei, pan and zoom
+let s = 7; const rnd = () => (s = (s * 16807) % 2147483647) / 2147483647;
+const nuc = Array.from({ length: 38 }, () => ({ x: rnd(), y: rnd(), r: 18 + rnd() * 12, pale: rnd() < .25, done: false }));
+let zoom = 1, px = 0, py = 0;
+function css(v) { return getComputedStyle(document.documentElement).getPropertyValue(v).trim(); }
+function draw() {
+  const w = $("#img").clientWidth, h = $("#img").clientHeight;
+  $("#stage").setAttribute("transform", `translate(${px} ${py}) scale(${zoom})`);
+  $("#stage").innerHTML = nuc.map((n, i) => {
+    const ring = n.done ? css("--ok") : n.pale ? css("--warn") : css("--accent");
+    return `<g data-i="${i}"><ellipse class="n" cx="${n.x * w}" cy="${n.y * h}" rx="${n.r}" ry="${n.r * .82}" fill="${n.pale ? "#BFA08C" : "#7A5442"}"/>
+      <ellipse class="n" cx="${n.x * w}" cy="${n.y * h}" rx="${n.r + 4}" ry="${n.r * .82 + 4}" fill="none" stroke="${ring}" stroke-width="2"/></g>`;
+  }).join("");
+  const c = nuc.filter(n => n.done).length;
+  $("#cnt").textContent = `${nuc.length} nuclei, ${c} confirmed`; $("#open").textContent = `${nuc.length - c} open`;
+  $("#pg").style.width = (c / nuc.length * 100) + "%"; $("#zoom").textContent = `Zoom ${Math.round(zoom * 100)} %`;
+}
+let drag = null, moved = false;
+$("#img").onpointerdown = (e) => { drag = [e.clientX - px, e.clientY - py]; moved = false; };
+onpointermove = (e) => { if (!drag) return; moved = true; px = e.clientX - drag[0]; py = e.clientY - drag[1]; draw(); };
+onpointerup = (e) => {
+  if (drag && !moved) { const g = e.target.closest("g[data-i]"); if (g) { const n = nuc[+g.dataset.i]; n.done = !n.done; draw(); } }
+  drag = null;
+};
+$("#img").onwheel = (e) => { e.preventDefault(); zoom = Math.min(6, Math.max(.4, zoom * (e.deltaY < 0 ? 1.1 : .9))); draw(); };
+$("#confirm").onclick = () => { nuc.forEach(n => n.done = true); draw(); };
+onresize = draw; draw();
+
+// range slider + histogram
+function range() {
+  let lo = +$("#lo").value, hi = +$("#hi").value; if (lo > hi) [lo, hi] = [hi, lo];
+  $("#rf").style.left = ((lo - 1) / 24 * 100) + "%"; $("#rf").style.width = ((hi - lo) / 24 * 100) + "%";
+  $("#lov").textContent = `min ${lo.toFixed(1)} µm`; $("#hiv").textContent = `max ${hi.toFixed(1)} µm`;
+}
+$("#lo").oninput = $("#hi").oninput = range; range();
+const H = [4,8,14,22,34,48,60,70,74,68,58,46,36,30,26,24,20,16,12,9,6,4,3,2];
+$("#hist").insertAdjacentHTML("beforeend", H.map(v => `<i style="height:${v / 74 * 100}%"></i>`).join(""));
+function thr() {
+  const t = +$("#thr").value; $("#th").style.left = (t / .6 * 100) + "%"; $("#thv").textContent = `threshold ${t.toFixed(2)}`;
+  document.querySelectorAll("#hist i").forEach((b, i) => b.classList.toggle("pos", (i + .5) / H.length * .6 >= t));
+}
+$("#thr").oninput = thr; thr();
+
+// ⌘K palette
+const CMDS = [["Export study as package","⇧⌘E"],["Export cells to Excel","⌘E"],["Open study…","⌘O"],["Toggle sidebar","⌘1"],["Contrast view","K"],["Confirm image","↩"],["Next image","⌘]"]];
+function fill() {
+  const q = $("#q").value.toLowerCase();
+  $("#cmds").innerHTML = CMDS.filter(c => c[0].toLowerCase().includes(q)).map((c, i) => `<div class="it ${i ? "" : "sel"}">${c[0]}<kbd>${c[1]}</kbd></div>`).join("");
+}
+function openPal() { $("#scrim").classList.add("open"); $("#q").value = ""; fill(); $("#q").focus(); }
+$("#find").onclick = openPal; $("#q").oninput = fill;
+$("#scrim").onclick = (e) => { if (e.target.id === "scrim") $("#scrim").classList.remove("open"); };
+$("#q").onkeydown = (e) => { if (e.key === "Escape" || e.key === "Enter") $("#scrim").classList.remove("open"); };
+$("#q").closest(".pal").onkeydown = (e) => e.stopPropagation();
+onkeydown = (e) => { if ((e.metaKey || e.ctrlKey) && e.key === "k") { e.preventDefault(); openPal(); } };
+</script>
+</body>
+</html>

@@ -1,4 +1,4 @@
-"""Main window: images of a study · image view · cell panel.
+"""Main window: images of a study, image view, cell panel.
 
 Flow: pick or create a study → Cellpose runs in the background (the image on
 screen first) → go through the images with ←/→, check each cell's contour and
@@ -15,8 +15,8 @@ import sys
 from pathlib import Path
 
 import numpy as np
-from PySide6.QtCore import QThread, Qt, QTimer
-from PySide6.QtGui import QColor, QKeySequence, QShortcut
+from PySide6.QtCore import QEvent, QThread, Qt, QTimer
+from PySide6.QtGui import QColor, QKeySequence, QPalette, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QButtonGroup, QCheckBox, QComboBox, QDialog, QDoubleSpinBox,
     QFormLayout, QFrame, QGridLayout, QHBoxLayout, QHeaderView, QLabel, QMainWindow, QMenu, QMessageBox,
@@ -26,24 +26,33 @@ from PySide6.QtWidgets import (
 
 from .. import __version__
 from ..analysis import IMAGE_KEY, STATUS_KEPT, ImageResult, analyze
-from ..segment import METHOD_CELLPOSE, METHOD_HYBRID, METHOD_THRESHOLD, cached_cellpose, has_cellpose_cache
-from ..state import I0_PER_IMAGE, MANUAL_ID_BASE, Review, app_support_dir, load_image
+from ..review import decisions as dc
+from ..review import pale
+from ..review import queue as rq
+from ..segment import (
+    METHOD_CELLPOSE, METHOD_HYBRID, METHOD_THRESHOLD, cached_cellpose, cached_contrast, cached_pale, has_cellpose_cache, image_pixel_size,
+    polygon_mask,
+)
+from ..state import I0_PER_IMAGE, MANUAL_ID_BASE, Review, app_support_dir, load_image, move_image
 from ..study import (
-    LEVEL_OBJECTIVE, META_ROLES, ROLE_LABELS, ROLE_PROBAND, TARGET_NUCLEUS, ImageInfo, Study, is_counted,
+    LEVEL_OBJECTIVE, META_ROLES, ROLE_CELLTYPE, ROLE_LABELS, ROLE_MARKER, ROLE_PROBAND, TARGET_NUCLEUS, ImageInfo, Study, image_class, is_counted, pale_round, save_progress,
     level_value, list_studies, proband_progress,
 )
 from .batch import mag_order
 from .cellpanel import CellPanel, Fold, chip, edit_note, state_of
-from .style import apply_look
+from .style import T, apply_look
 from .studies import StudyPicker, _clear_layout
+from .review_mode import DecisionPill, NucleusCard, StepBar, ToolRail, zooms
 from .view import LEGEND, TOOL_DRAW, TOOL_I0, TOOL_NOTE, TOOL_SELECT, ImageView, legend_icon
-from .splitter import PaneSplitter
+from .docking import CENTER, LEFT, RIGHT, Docks
+from .palette import reveal
+from ..i18n import tr
 from .worker import CellposeWorker
 
 METHOD_LABELS = {METHOD_HYBRID: "Hybrid (Cellpose + OD edge)",
                  METHOD_CELLPOSE: "Model contour only",
                  METHOD_THRESHOLD: "OD threshold only (backup)"}
-VIEWS = (("rgb", "Original"), ("gray", "Grey OD"), ("dab", "DAB channel"))
+VIEWS = (("rgb", "Original"), ("contrast", "Enhanced contrast"), ("gray", "Grey OD"), ("dab", "DAB channel"))
 OD_DISPLAY_MAX = 0.4          # fixed scale so images stay comparable
 
 COLUMNS = [("cell", "#"), ("status", "Status"), ("od", "OD"), ("i0", "I₀"),
@@ -52,9 +61,14 @@ COLUMNS = [("cell", "#"), ("status", "Status"), ("od", "OD"), ("i0", "I₀"),
 ST_WAIT, ST_RUN, ST_SEG, ST_DONE, ST_ERR = "○", "◐", "●", "✔", "✕"
 LIST_FILTERS = {"all": "All", "open": "Open", "warn": "⚠ I₀", "confirmed": "✔ Confirmed",
                 "discarded": "Discarded"}
-FILTERS = {"all": "All", "unsegmented": "○ Not segmented", "in_progress": "● In progress",
-           "finished": "✔ Finished", "with_notes": "❝ With notes"}
+FILTERS = {"all": "All", "open": "◐ Not finished", "unsegmented": "○ Not segmented", "in_progress": "● In progress",
+           "finished": "✔ Finished", "with_notes": "❝ With notes", "outdated": "⟲ Outdated"}
+OUTDATED_HINT = "Made with an older workflow: decisions kept, contours may differ."
 ALL_MARKERS = ""
+SETS = ("adapt", "test")                  # reference study: tuning part, untouched test part
+SET_LEVEL = "_set"
+SOURCES = {"dab": "today's segmentation", "instanseg_rgb": "InstanSeg on the original",
+           "nuclei": "Cellpose nuclei", "instanseg": "InstanSeg on the enhanced image"}
 
 
 def _app_file() -> Path:
@@ -110,6 +124,9 @@ class MainWindow(QMainWindow):
         self.running: set[str] = set()
         self.failed: dict[str, str] = {}
         self._items: dict[int, QTreeWidgetItem] = {}
+        self._reviewed: set[int] = set()        # images reviewed, for the study cards
+        self.round = 1                          # review round: 1 stained, 2 pale, 3 whole image
+        self.sel_prop = -1                      # round 2: selected pale candidate (index), -1 none
 
         self.worker = CellposeWorker()
         self.unsegmented = False
@@ -119,6 +136,8 @@ class MainWindow(QMainWindow):
         self.worker.idle.connect(self._update_status)
 
         self._build_ui()
+        self.docks.restore(_recall("layout"))
+        self.docks.set_floating(bool(_recall("allow_float")))       # default: panels stay in the window
         self._build_shortcuts()
         QTimer.singleShot(0, lambda: self._startup(study))
 
@@ -134,55 +153,29 @@ class MainWindow(QMainWindow):
     # ── UI ──────────────────────────────────────────────────
     def _build_ui(self) -> None:
         m_file = self.menuBar().addMenu("File")
-        m_file.addAction("Choose study …", self.choose_study)
-        m_file.addAction("Segmentation …", self.open_batch, QKeySequence("Ctrl+Shift+S"))
+        m_file.addAction("Choose Study…", self.choose_study)
+        m_file.addAction("Segmentation…", self.open_batch, QKeySequence("Ctrl+Shift+S"))
+        from ..i18n import tr
+        m_file.addAction(tr("Study Setup…"), self.open_setup)
         m_file.addSeparator()
-        m_file.addAction("Export …", self.export)
-        tb = QFrame(objectName="toolbar")
-        tl = QHBoxLayout(tb); tl.setContentsMargins(10, 6, 10, 6)
+        m_file.addAction("Export…", self.export)
+        from PySide6.QtGui import QAction
+        a_set = QAction("Settings…", self); a_set.setMenuRole(QAction.PreferencesRole)   # macOS: in the app menu
+        a_set.setShortcut(QKeySequence.Preferences); a_set.triggered.connect(self.open_settings)
+        m_file.addAction(a_set)
+        m_view = self.m_view = self.menuBar().addMenu("View")     # panel toggles are added with the panels
+        m_view.addAction("Brightness and Contrast…  (B)", self.adjust_display)
+        m_view.addAction("Enhanced Contrast for Pale Nuclei  (K)", self.toggle_contrast)
+        m_view.addAction("How the OD Is Measured  (F1)", self.show_help)
+        m_img = self.menuBar().addMenu("Image")
+        for n, (cls, text) in enumerate((("include", "Include"), ("maybe", "Maybe"), ("exclude", "Exclude")), 1):
+            m_img.addAction(f"Classify as {text}", lambda c=cls: self.set_class(c), QKeySequence(f"Alt+{n}"))
+
+        # left: study switcher, image filter, image tree, settings (AFFiNE-style nav)
+        left = QWidget(objectName="sidebar"); ll = QVBoxLayout(left); ll.setContentsMargins(10, 10, 6, 10)
+        ll.setSpacing(6)
         self.b_study = QPushButton("Choose study"); self.b_study.setObjectName("study")
         self.b_study.clicked.connect(self.choose_study)
-        tl.addWidget(self.b_study)
-        seg = QFrame(objectName="segment"); sl = QHBoxLayout(seg)
-        sl.setContentsMargins(0, 0, 0, 0); sl.setSpacing(0)
-        self.tool_group = QButtonGroup(self)
-        for i, (tool, text) in enumerate(((TOOL_SELECT, "1  Select"), (TOOL_DRAW, "2  Draw contour"),
-                                          (TOOL_I0, "3  I₀ fields"), (TOOL_NOTE, "4  Note"))):
-            b = QPushButton(text); b.setCheckable(True)
-            b.setProperty("first", i == 0); b.setProperty("last", i == 3)
-            b.setProperty("tool", tool)
-            b.clicked.connect(lambda _=False, t=tool: self.set_tool(t))
-            self.tool_group.addButton(b); sl.addWidget(b)
-        self.tool_group.buttons()[0].setChecked(True)
-        tl.addWidget(seg)
-        tl.addSpacing(10)
-        self.view_combo = QComboBox()
-        for key, text in VIEWS:
-            self.view_combo.addItem(text, key)
-        self.view_combo.currentIndexChanged.connect(lambda _: self.set_view_mode(self.view_combo.currentData()))
-        tl.addWidget(QLabel("View (D):")); tl.addWidget(self.view_combo)
-        self.cb_contours = QCheckBox("Contours (O)"); self.cb_contours.setChecked(True)
-        self.cb_contours.toggled.connect(lambda on: self.view.set_contours_visible(on))
-        self.cb_fields = QCheckBox("I₀ fields (I)"); self.cb_fields.setChecked(True)
-        self.cb_fields.toggled.connect(lambda on: self.view.set_fields_visible(on))
-        tl.addWidget(self.cb_contours); tl.addWidget(self.cb_fields)
-        tl.addStretch(1)
-        self.status = QLabel(""); self.status.setObjectName("caption")
-        tl.addWidget(self.status)
-        b_br = QPushButton("☀︎"); b_br.setToolTip("Brightness & contrast – display only (B)")
-        b_br.setProperty("class", "icon"); b_br.clicked.connect(self.adjust_display)
-        tl.addWidget(b_br)
-        b_set = QPushButton("⚙"); b_set.setToolTip("Study settings (⌘,)")
-        b_set.setProperty("class", "icon"); b_set.clicked.connect(self.open_settings)
-        tl.addWidget(b_set)
-        b_help = QPushButton("?"); b_help.setToolTip("How the OD is measured (F1)")
-        b_help.setProperty("class", "icon"); b_help.clicked.connect(self.show_help)
-        tl.addWidget(b_help)
-        b_exp = QPushButton("⤓ Export", objectName="export"); b_exp.clicked.connect(self.export)
-        tl.addWidget(b_exp)
-
-        # left: marker filter + image tree
-        left = QWidget(objectName="sidebar"); ll = QVBoxLayout(left); ll.setContentsMargins(8, 8, 8, 8)
         self.filter_btn = QPushButton(objectName="filterButton")   # marker + status in one menu, one tick each
         self.filter_btn.setMenu(QMenu(self.filter_btn))
         ll.addWidget(self.filter_btn)
@@ -191,12 +184,44 @@ class MainWindow(QMainWindow):
         self.tree.header().setSectionResizeMode(0, QHeaderView.Stretch)
         self.tree.header().setSectionResizeMode(1, QHeaderView.ResizeToContents)
         self.tree.setFocusPolicy(Qt.NoFocus)
+        self.drop_hint = QLabel(tr("Drop images or folders"), self.tree, objectName="dropHint")
+        self.drop_hint.setAlignment(Qt.AlignCenter); self.drop_hint.hide()
+        self.setAcceptDrops(True)                  # files and folders dropped anywhere on the window
         self.tree.currentItemChanged.connect(self._tree_changed)
+        self.tree.setSelectionMode(QAbstractItemView.ExtendedSelection)
+        self.tree.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.tree.customContextMenuRequested.connect(self._tree_menu)
         ll.addWidget(self.tree, 1)
-        legend = QLabel("○ not segmented · ◐ running · ● segmented · ✔ reviewed · ⊘ not counted (E)", objectName="caption")
-        ll.addWidget(legend)
+        self.b_settings = QPushButton("Settings", objectName="navItem"); self.b_settings.setToolTip("Study settings (⌘,)")
+        self.b_settings.clicked.connect(self.open_settings)
 
-        # centre
+        # centre card: header (image name, tools, view) over the image
+        head_c = QFrame(objectName="cardHead"); tl = QHBoxLayout(head_c); tl.setContentsMargins(12, 8, 10, 8)
+        self.crumb = QLabel("", objectName="crumb")
+        tl.addWidget(self.crumb, 1)
+        self.status = QLabel(""); self.status.setObjectName("caption")      # in the status bar
+        self._icon_buttons: list[tuple[QPushButton, str]] = []
+        self.view_combo = QComboBox(); self.view_combo.setToolTip("Image view (D), enhanced contrast (K)")
+        for key, text in VIEWS:
+            self.view_combo.addItem(text, key)
+        self.view_combo.currentIndexChanged.connect(lambda _: self.set_view_mode(self.view_combo.currentData()))
+        self.view_combo.activated.connect(lambda _: self.view_combo.currentData() == "contrast" and self._prepare_contrast())
+        tl.addWidget(self.view_combo)
+        self.split_combo = QComboBox(); self.split_combo.setToolTip("Picture on the right side of the split view")
+        for key, text in VIEWS:
+            self.split_combo.addItem(f"Right: {text}", key)
+        self.split_combo.setCurrentIndex(self.split_combo.findData(_recall("split_mode") or "gray"))
+        self.split_combo.currentIndexChanged.connect(lambda _: self._split_mode_changed())
+        self.split_combo.hide()
+        tl.addWidget(self.split_combo)
+        # overlays: switched on the tool rail (O, I); the actions hold the state
+        self.cb_contours = QAction("Outlines", self); self.cb_contours.setCheckable(True)
+        self.cb_contours.setChecked(True)
+        self.cb_contours.toggled.connect(lambda on: self.view.set_contours_visible(on))
+        self.cb_fields = QAction("I₀ fields", self); self.cb_fields.setCheckable(True)
+        self.cb_fields.setChecked(True)
+        self.cb_fields.toggled.connect(lambda on: self.view.set_fields_visible(on))
+
         self.view = ImageView()
         self.view.cellClicked.connect(self.select_cell)
         self.view.noteClicked.connect(self.edit_note)
@@ -206,14 +231,51 @@ class MainWindow(QMainWindow):
         self.view.i0Clicked.connect(self.place_i0_field)
         self.view.i0Moved.connect(self.move_i0_field)
         self.view.menuRequested.connect(self._image_menu)
+        self.view.proposalClicked.connect(lambda i: self.select_proposal(i))
+        self.view.moved.connect(self._place_pill)
+        self.pill = DecisionPill(self.view.viewport(), self.approve, self.reject, self.mark_unsure)
+        # split view: a second side, same spot and contours, another picture (Grey OD by default)
+        self.split_on, self._linking = False, False
+        self.view2 = ImageView(); self.view2.hide()
+        self.view2.cellClicked.connect(self.select_cell)
+        self.view2.proposalClicked.connect(lambda i: self.select_proposal(i))
+        self.view2.menuRequested.connect(self._image_menu)
+        self.view.moved.connect(lambda: self._link(self.view, self.view2))
+        self.view2.moved.connect(lambda: self._link(self.view2, self.view))
+        self.pane_labels = [QLabel("", v.viewport(), objectName="paneLabel") for v in (self.view, self.view2)]
+        for lb in self.pane_labels:
+            lb.move(10, 10); lb.hide()
         self.banner = QLabel("", objectName="banner"); self.banner.setWordWrap(True)
-        self.footer = QLabel("", objectName="caption")
-        centre = QWidget(); cl = QVBoxLayout(centre); cl.setContentsMargins(0, 0, 0, 0)
-        cl.addWidget(self.view, 1); cl.addWidget(self._build_legend())
-        cl.addWidget(self.banner); cl.addWidget(self.footer)
+        centre = QFrame(objectName="surface"); outer = QHBoxLayout(centre)
+        outer.setContentsMargins(1, 1, 1, 1); outer.setSpacing(0)
+        self.rail = ToolRail({"approve": self.approve, "reject": self.reject, "unsure": self.mark_unsure,
+                              "select": lambda: self.set_tool(TOOL_SELECT), "draw": lambda: self.set_tool(TOOL_DRAW),
+                              "i0": lambda: self.set_tool(TOOL_I0), "note": lambda: self.set_tool(TOOL_NOTE),
+                              "delete": self.delete_key, "contrast": self.toggle_contrast, "split": self.toggle_split,
+                              "fit": lambda: self.view.fit(), "undo": self.undo,
+                              "outlines": lambda: self.cb_contours.toggle(), "fields": lambda: self.cb_fields.toggle()})
+        for key, act in (("outlines", self.cb_contours), ("fields", self.cb_fields)):
+            self.rail.buttons[key].setChecked(act.isChecked())
+            act.toggled.connect(self.rail.buttons[key].setChecked)
+        self.rail.set_tool(TOOL_SELECT)
+        outer.addWidget(self.rail)
+        col = QWidget(); cl = QVBoxLayout(col); cl.setContentsMargins(0, 0, 0, 8); cl.setSpacing(0)
+        outer.addWidget(col, 1)
+        cl.addWidget(head_c)
+        steps_row = QFrame(objectName="cardHead"); sr = QHBoxLayout(steps_row); sr.setContentsMargins(12, 6, 12, 6)
+        self.steps = StepBar(self.set_round)
+        sr.addStretch(1); sr.addWidget(self.steps); sr.addStretch(1)
+        cl.addWidget(steps_row)
+        inner = QVBoxLayout(); inner.setContentsMargins(10, 10, 10, 0)
+        panes = QHBoxLayout(); panes.setSpacing(2)
+        panes.addWidget(self.view, 1); panes.addWidget(self.view2, 1)
+        inner.addLayout(panes, 1)
+        legend = self._build_legend(); legend.hide(); inner.addWidget(legend)   # kept for its refs, not shown
+        inner.addWidget(self.banner)
+        cl.addLayout(inner, 1)
 
-        # right: fixed head (image, progress, tabs) · Nucleus | List | Notes · fixed foot
-        right = QWidget(objectName="reviewPane")
+        # right: fixed head (image, progress, tabs), Nucleus | List | Notes, fixed foot
+        right = QFrame(objectName="surface")
         rv = QVBoxLayout(right); rv.setContentsMargins(0, 0, 0, 0); rv.setSpacing(0)
         head = QFrame(objectName="paneHead"); hv = QVBoxLayout(head)
         hv.setContentsMargins(14, 12, 14, 10); hv.setSpacing(6)
@@ -230,7 +292,7 @@ class MainWindow(QMainWindow):
         tl2.setContentsMargins(0, 0, 0, 0); tl2.setSpacing(0)
         self.tab_group = QButtonGroup(self); self.tabs: dict[str, QPushButton] = {}
         for i, (key, text) in enumerate((("cell", "Cell"), ("list", "List"), ("notes", "Notes"))):
-            b = QPushButton(text); b.setCheckable(True)
+            b = QPushButton(text); b.setCheckable(True); self._icon_buttons.append((b, key))
             b.setProperty("first", i == 0); b.setProperty("last", i == 2)
             b.clicked.connect(lambda _=False, k=key: self.show_tab(k))
             self.tab_group.addButton(b); tl2.addWidget(b, 1); self.tabs[key] = b
@@ -248,16 +310,19 @@ class MainWindow(QMainWindow):
         self.panel = CellPanel(more_open=bool(_recall("more_open")), on_more=lambda on: _remember(more_open=on),
                                dist_open=_recall("dist_open") is not False, on_dist=lambda on: _remember(dist_open=on),
                                i0_open=_recall("i0_open") is not False, on_i0=lambda on: _remember(i0_open=on))
+        self.card = NucleusCard(self.back_nucleus, self.next_nucleus, self.next_unsure)
+        lay.addWidget(self.card)
         lay.addWidget(self.panel.head)
         acts = QGridLayout(); acts.setSpacing(8)
-        self.b_confirm = QPushButton("✔ Confirm (C)"); self.b_confirm.clicked.connect(self.toggle_confirm)
+        self.b_confirm = QPushButton("Confirm (C)"); self.b_confirm.clicked.connect(self.approve)
         self.b_confirm.setToolTip("Confirm this counted cell and jump to the next open one. C again undoes it.")
-        self.b_confirm.setStyleSheet("QPushButton { border: 2px solid #1B7A4D; color: #1B7A4D; font-weight: 600; }")
-        self.b_discard = QPushButton("Discard (X)"); self.b_discard.clicked.connect(self.toggle_discard)
+        self.b_confirm.setProperty("class", "confirm")
+        self.b_discard = QPushButton("Discard (X)"); self.b_discard.clicked.connect(self.reject)
         self.b_note = QPushButton("Note (N)"); self.b_note.clicked.connect(lambda: self.edit_note(self.selected))
-        self.b_redraw = QPushButton("New I₀ fields (R)"); self.b_redraw.clicked.connect(self.redraw_fields)
-        self.b_delete = QPushButton("Delete drawn contour"); self.b_delete.clicked.connect(self.delete_manual)
+        self.b_redraw = QPushButton("New I₀ Fields (R)"); self.b_redraw.clicked.connect(self.redraw_fields)
+        self.b_delete = QPushButton("Delete Drawn Contour"); self.b_delete.clicked.connect(self.delete_manual)
         acts.addWidget(self.b_confirm, 0, 0); acts.addWidget(self.b_discard, 0, 1)
+        self.b_confirm.hide(); self.b_discard.hide()        # on the rail and the pill now
         acts.addWidget(self.b_note, 1, 0); acts.addWidget(self.b_redraw, 1, 1)
         acts.addWidget(self.b_delete, 2, 0, 1, 2)
         acts.setColumnStretch(0, 7); acts.setColumnStretch(1, 5)
@@ -294,8 +359,8 @@ class MainWindow(QMainWindow):
         self.notes_l.setContentsMargins(0, 0, 0, 0); self.notes_l.setSpacing(8)
         lay.addWidget(self.notes_box)
         nrow = QHBoxLayout()
-        b_in = QPushButton("+ Image note"); b_in.clicked.connect(lambda: self.edit_note(0))
-        b_circ = QPushButton("◯ Draw circle (4)"); b_circ.clicked.connect(lambda: self.set_tool(TOOL_NOTE))
+        b_in = QPushButton("+ Image Note"); b_in.clicked.connect(lambda: self.edit_note(0))
+        b_circ = QPushButton("◯ Draw Circle (4)"); b_circ.clicked.connect(lambda: self.set_tool(TOOL_NOTE))
         nrow.addWidget(b_in); nrow.addWidget(b_circ)
         lay.addLayout(nrow)
         lay.addWidget(QLabel("Click an entry to jump to it. Notes stay in the review file and are not exported.",
@@ -307,19 +372,18 @@ class MainWindow(QMainWindow):
         foot = QFrame(objectName="paneFoot"); fv = QVBoxLayout(foot)
         fv.setContentsMargins(14, 10, 14, 12); fv.setSpacing(8)
         frow = QHBoxLayout()
-        self.b_confirm_all = QPushButton("Confirm all open"); self.b_confirm_all.clicked.connect(self.confirm_all_open)
+        self.b_confirm_all = QPushButton("Confirm All Open"); self.b_confirm_all.clicked.connect(self.confirm_all_open)
         self.b_confirm_all.setToolTip("Confirms every open cell without an I₀ warning – those need a look, one by one.")
         self.b_more = QToolButton(text="⋯"); self.b_more.setPopupMode(QToolButton.InstantPopup)
-        self.b_more.setToolTip("More for this image")
+        self.b_more.setToolTip("More for this image"); self.b_more.setAccessibleName("More for this image")
         menu = QMenu(self.b_more)
-        menu.addAction("Segment this image (again)", self.rerun_cellpose)
         menu.addAction("Contour method and OD threshold …", self._contour_dialog)
         self.b_more.setMenu(menu)
-        frow.addWidget(self.b_confirm_all, 1); frow.addWidget(self.b_more)
+        frow.addStretch(1); frow.addWidget(self.b_more)
+        self.b_confirm_all.hide()                # gone: an open nucleus confirmed unseen is learned as truth
         fv.addLayout(frow)
-        self.b_done = QPushButton("✔ Image reviewed (Enter)"); self.b_done.setProperty("class", "primary")
-        self.b_done.clicked.connect(self.toggle_reviewed)
-        fv.addWidget(self.b_done)
+        self.b_done = QPushButton("✔ Image Reviewed (Enter)"); self.b_done.setProperty("class", "primary")
+        self.b_done.clicked.connect(self.toggle_reviewed)                    # in the top bar
         rv.addWidget(foot)
 
         # contour method / threshold: rarely changed, so in a small dialog from ⋯
@@ -341,18 +405,84 @@ class MainWindow(QMainWindow):
         right.setMinimumWidth(400)
         self.show_tab(_recall("tab") or "cell", remember=False)
 
-        # Side panels can be dragged shut; the arrow on their divider brings them back.
-        split = PaneSplitter(); split.setObjectName("paneSplit")
         left.setMinimumWidth(200); centre.setMinimumWidth(320)
-        split.addWidget(left); split.addWidget(centre); split.addWidget(right)
-        split.setSizes([290, 800, 450])
-        split.setStretchFactor(1, 1)
-        self.split = split
-        body = QWidget(); bl = QVBoxLayout(body); bl.setContentsMargins(0, 0, 0, 0); bl.setSpacing(0)
-        bl.addWidget(tb); bl.addWidget(split, 1)
-        self.setCentralWidget(body)
+        self._build_panels(left, centre, right)
+        self._icon_buttons += [(self.b_settings, "settings"), (self.b_confirm, "check"),
+                               (self.b_discard, "x"), (self.b_more, "more")]
+        self.b_more.setText("")
+        self._paint_icons()
         self._set_enabled(False)
         self.panel.show_cell(None)
+        if _recall("split"):
+            self.toggle_split()
+
+    def _build_panels(self, left: QWidget, centre: QWidget, right: QWidget) -> None:
+        """Spec 002: four panels, a top bar for what always applies, a status bar."""
+        from PySide6.QtWidgets import QSizePolicy, QToolBar
+        from ..i18n import tr
+        bar = QToolBar(tr("Main"), objectName="topBar")
+        bar.setMovable(False); bar.setFloatable(False)
+        bar.toggleViewAction().setVisible(False)
+        bar.addWidget(self.b_study)
+        self.b_search = QPushButton(f"⌕  {tr('Search')}    ⌘K", objectName="searchBtn")
+        self.b_search.setFocusPolicy(Qt.NoFocus)
+        self.b_search.clicked.connect(self.open_palette)
+        bar.addWidget(self.b_search)
+        gap = QWidget(); gap.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        bar.addWidget(gap)
+        bar.addWidget(self.b_done)
+        bar.addWidget(self.b_settings)
+        self.addToolBar(bar)
+        self.setUnifiedTitleAndToolBarOnMac(True)
+
+        sb = self.statusBar()
+        sb.setSizeGripEnabled(False)
+        sb.addWidget(self.status, 1)
+        self.zoom_label = QLabel("", objectName="caption")
+        sb.addPermanentWidget(self.zoom_label)
+        self.view.moved.connect(self._show_zoom)
+
+        # Workflow: the study's editor, mounted again for every study (_mount_workflow)
+        wf = QWidget(objectName="surface"); self.wf_lay = QVBoxLayout(wf)
+        self.wf_lay.setContentsMargins(0, 0, 0, 0)
+        self.workflow = None
+
+        self.docks = Docks(self)
+        self.docks.add("image", tr("Image"), centre, CENTER)
+        self.docks.add("workflow", tr("Workflow"), wf, CENTER)
+        self.docks.add("images", tr("Images"), left, LEFT)
+        self.docks.add("inspector", tr("Inspector"), right, RIGHT)
+        self.docks.finish({LEFT: 280, CENTER: 800, RIGHT: 440})
+
+        m = self.m_view
+        first = m.actions()[0] if m.actions() else None
+        keys = {"images": "Ctrl+Meta+S", "inspector": "Ctrl+Meta+I"}
+        for key in ("image", "workflow", "images", "inspector"):
+            a = self.docks.toggle_action(key)
+            if a is not None:
+                if key in keys:
+                    a.setShortcut(QKeySequence(keys[key]))
+                m.insertAction(first, a)
+        a_reset = m.addAction(tr("Reset Layout"), self.docks.reset)
+        m.insertAction(first, a_reset)
+        m.insertSeparator(first)
+
+    def _show_zoom(self) -> None:
+        z = self.view.transform().m11()
+        self.zoom_label.setText(f"Zoom {round(z * 100)} %" if self.img is not None else "")
+
+    def _paint_icons(self) -> None:
+        """Line icons in the theme's text colour (palette comes from the tokens)."""
+        from .icons import icon
+        col = QApplication.palette().color(QPalette.ButtonText).name()
+        for b, name in self._icon_buttons:
+            b.setIcon(icon(name, col))
+
+    def changeEvent(self, e) -> None:
+        if e.type() == QEvent.PaletteChange and hasattr(self, "_icon_buttons"):
+            self._paint_icons()
+            self.rail.paint_icons()
+        super().changeEvent(e)
 
     def _build_legend(self) -> QWidget:
         """What the contour colours mean – always under the image."""
@@ -384,29 +514,32 @@ class MainWindow(QMainWindow):
             Qt.Key_Right: lambda: self.go(+1), Qt.Key_Left: lambda: self.go(-1),
             Qt.Key_1: lambda: self.set_tool(TOOL_SELECT), Qt.Key_2: lambda: self.set_tool(TOOL_DRAW),
             Qt.Key_3: lambda: self.set_tool(TOOL_I0), Qt.Key_4: lambda: self.set_tool(TOOL_NOTE),
-            Qt.Key_C: self.toggle_confirm, Qt.Key_N: lambda: self.edit_note(self.selected),
-            Qt.Key_X: self.toggle_discard, Qt.Key_Delete: self.toggle_discard,
-            Qt.Key_Backspace: self.toggle_discard, Qt.Key_R: self.redraw_fields,
+            Qt.Key_C: self.approve, Qt.Key_N: lambda: self.edit_note(self.selected),
+            Qt.Key_X: self.reject, Qt.Key_Delete: self.delete_key, Qt.Key_U: self.mark_unsure,
+            Qt.Key_Space: lambda: self.cb_contours.toggle(), Qt.Key_V: self.toggle_split, Qt.Key_S: self.next_nucleus, Qt.Key_G: lambda: self.set_round(3),
+            Qt.Key_Backspace: self.reject, Qt.Key_R: self.redraw_fields,
             Qt.Key_D: self.cycle_view, Qt.Key_O: lambda: self.cb_contours.toggle(),
             Qt.Key_I: lambda: self.cb_fields.toggle(),
-            Qt.Key_Return: self.toggle_reviewed, Qt.Key_Enter: self.toggle_reviewed,
+            Qt.Key_Return: self.enter_key, Qt.Key_Enter: self.enter_key,
             Qt.Key_F: lambda: self.view.fit(), Qt.Key_Escape: lambda: self.view.cancel_field_drag() or self.select_cell(0),
-            Qt.Key_B: self.adjust_display, Qt.Key_E: self.toggle_counted,
+            Qt.Key_B: self.adjust_display, Qt.Key_K: self.toggle_contrast, Qt.Key_E: self.toggle_counted,
         }
         for key, fn in keys.items():
             QShortcut(QKeySequence(key), self, activated=fn)
         QShortcut(QKeySequence.Undo, self, activated=self.undo)
         QShortcut(QKeySequence(Qt.Key_F1), self, activated=self.show_help)
-        QShortcut(QKeySequence.Preferences, self, activated=self.open_settings)
+        QShortcut(QKeySequence("Ctrl+K"), self, activated=self.open_palette)     # ⌘K on macOS
 
     def _set_enabled(self, on: bool) -> None:
         for w in (self.method_combo, self.thr_spin, self.cb_only_this, self.b_more,
                   self.b_discard, self.b_redraw, self.b_delete, self.b_done, self.b_confirm,
-                  self.b_confirm_all, self.b_note):
+                  self.b_confirm_all, self.b_note, self.rail, self.steps):
             w.setEnabled(on)
 
     # ── study ───────────────────────────────────────────────
     def choose_study(self) -> None:
+        if not self.settle_workflow():
+            return
         dlg = StudyPicker(self, self.study)
         if dlg.exec() == QDialog.Accepted and dlg.chosen is not None:
             self.open_study(dlg.chosen)
@@ -429,8 +562,10 @@ class MainWindow(QMainWindow):
         self.setWindowTitle(f"ODReview {__version__} — {study.name}")
         self._build_tree()
         self.worker.stain_vectors = study.settings.stain_vectors
+        self.worker.settings, self.worker.pale = study.settings, pale_round(study.pipeline)
         self.worker.set_queue([], study.settings.cellpose)   # nothing runs until File › Segmentation …
         self._update_study_button()
+        self._mount_workflow()
         if self.visible:
             self.go_to(self.visible[0])
         else:
@@ -442,7 +577,7 @@ class MainWindow(QMainWindow):
         done, n = proband_progress(self.images)
         markers = ", ".join(self.study.markers(self.images)) or "–"
         self.b_study.setText(f"{self.study.name}   ▾")
-        self.b_study.setToolTip(f"{markers} · {done}/{n} subjects done – click to switch study")
+        self.b_study.setToolTip(f"{markers}, {done}/{n} subjects done – click to switch study")
 
     def _set_filter(self, marker: str | None = None, mode: str | None = None, mag: str | None = None) -> None:
         if mag is not None:
@@ -466,6 +601,15 @@ class MainWindow(QMainWindow):
         now = self._counted(self.idx)
         self._edit(lambda rv: setattr(rv, "counted", not now))
 
+    def set_class(self, cls: str) -> None:
+        """⌥1–3: include / maybe / exclude for this image; the same key again goes back to the folder's value."""
+        if self.idx < 0 or not self.study.settings.classify_folders:
+            return
+        def f(rv):
+            rv.classification = "" if rv.classification == cls else cls
+            rv.counted = None                       # the class decides whether it counts
+        self._edit(f)
+
     def _build_filter_menu(self, per_marker: dict, counts: dict, per_mag: dict) -> None:
         menu = self.filter_btn.menu(); menu.clear()
         if len(per_marker) > 1:
@@ -485,17 +629,30 @@ class MainWindow(QMainWindow):
                 a.triggered.connect(lambda _=False, mg=m: self._set_filter(mag=mg))
         shown = f"{FILTERS[self.filter_mode]} ({counts[self.filter_mode]})"
         bits = [b for b in (self.marker, self.mag_filter) if b]
-        self.filter_btn.setText(" · ".join(bits + [shown]))
+        self.filter_btn.setText(", ".join(bits + [shown]))
 
-    def _filter_state(self, i: int) -> tuple[str, bool]:
-        """('unsegmented' | 'in_progress' | 'finished', has a note or comment) of image i."""
+    def _workflow_now(self) -> str:
+        from ..pipeline import Pipeline
+        try:
+            return Pipeline.from_dict(self.study.pipeline).fingerprint()
+        except Exception:                       # a broken workflow: nothing is marked
+            return ""
+
+    def _is_outdated(self, rv: Review, now: str | None = None) -> bool:
+        """Made with another workflow than the study has now. Decisions stay either way."""
+        now = self._workflow_now() if now is None else now
+        return bool(rv.workflow and now and rv.workflow != now)
+
+    def _filter_state(self, i: int, now: str | None = None) -> tuple[str, bool, bool]:
+        """('unsegmented' | 'in_progress' | 'finished', has a note or comment, outdated) of image i."""
         st = self._status_of(i)
         info = self.images[i]
         rv = Review.load(info.folder, info.path)
         noted = bool(rv.note or rv.notes or rv.marks)
+        old = self._is_outdated(rv, now)
         if st == ST_DONE:
-            return "finished", noted
-        return ("in_progress" if st == ST_SEG else "unsegmented"), noted
+            return "finished", noted, old
+        return ("in_progress" if st == ST_SEG else "unsegmented"), noted, old
 
     def _build_tree(self) -> None:
         self.tree.blockSignals(True)
@@ -507,29 +664,49 @@ class MainWindow(QMainWindow):
         per_marker = {m: sum(info.marker == m for info in self.images) for m in markers}
         counts = dict.fromkeys(FILTERS, 0)
         per_mag: dict = {}
-        levels = [lv for lv in self.study.level_order
-                  if any(level_value(self.study, info, lv) for info in self.images)]   # skip empty levels
+        levels = [lv for lv in self.study.level_order if lv not in self.study.hidden_levels
+                  and any(level_value(self.study, info, lv) for info in self.images)]   # skip empty levels
         shown = []
+        now = self._workflow_now()
+        self._reviewed = set()
         for i, info in enumerate(self.images):
+            state, noted, old = self._filter_state(i, now)
+            if state == "finished":
+                self._reviewed.add(i)
             if self.marker and info.marker != self.marker:
                 continue
             obj = info.objective or "unknown"
             per_mag[obj] = per_mag.get(obj, 0) + 1
             if self.mag_filter and obj != self.mag_filter:
                 continue
-            state, noted = self._filter_state(i)
-            counts["all"] += 1; counts[state] += 1; counts["with_notes"] += noted
-            if mode != "all" and not (noted if mode == "with_notes" else state == mode):
+            counts["all"] += 1; counts[state] += 1; counts["with_notes"] += noted; counts["open"] += state != "finished"
+            counts["outdated"] += old
+            if mode != "all" and not (noted if mode == "with_notes" else old if mode == "outdated" else
+                                      state != "finished" if mode == "open" else state == mode):
                 continue
             shown.append(i)
+        self._save_progress()
         self._build_filter_menu(per_marker, counts, per_mag)
         heads: dict = {}
-        key = lambda i: tuple(level_value(self.study, self.images[i], lv) for lv in levels)
+        tally: dict = {}                        # head path -> [finished, shown]
+        merged = []                 # "Treg" › "5hmc" reads as one row "Treg 5hmc": two levels fewer to open
+        for lv in levels:
+            if merged and (merged[-1], lv) == (ROLE_CELLTYPE, ROLE_MARKER):
+                merged[-1] = f"{ROLE_CELLTYPE}+{ROLE_MARKER}"
+            else:
+                merged.append(lv)
+        levels = merged
+        if self._sets():                        # reference study: adapt / test on top
+            levels = [SET_LEVEL] + levels
+        val = lambda info, lv: ((self._set_of(info) or "other") if lv == SET_LEVEL else
+                                " ".join(v for v in (level_value(self.study, info, p) for p in lv.split("+")) if v))
+        key = lambda i: tuple(val(self.images[i], lv) for lv in levels)
         order = lambda i: tuple(mag_order(v) if lv == LEVEL_OBJECTIVE else v.lower()
                                 for lv, v in zip(levels, key(i)))
         for i in sorted(shown, key=lambda i: (order(i), not self._counted(i), self.images[i].marker,
                                               self.images[i].path.name)):
             parent = None
+            fin = self._status_of(i) == ST_DONE
             for depth, (lv, v) in enumerate(zip(levels, key(i))):
                 path = key(i)[:depth + 1]
                 if path not in heads:
@@ -539,17 +716,100 @@ class MainWindow(QMainWindow):
                     h.setFlags(h.flags() & ~Qt.ItemIsSelectable)
                     (parent.addChild(h) if parent else self.tree.addTopLevelItem(h))
                     h.setExpanded(True)
-                    heads[path] = h
+                    heads[path] = h; tally[path] = [0, 0]
                 parent = heads[path]
+                tally[path][0] += fin; tally[path][1] += 1
             it = QTreeWidgetItem(["", ""])
             it.setData(0, Qt.UserRole, i)
             (parent.addChild(it) if parent else self.tree.addTopLevelItem(it))
             self._items[i] = it
             self.visible.append(i)
             self._refresh_item(i)
+        for path, h in heads.items():
+            h.setText(1, "{}/{}".format(*tally[path])); h.setForeground(1, QColor(T()["fg_muted"]))
         self.tree.blockSignals(False)
         if self.idx in self._items:
             self.tree.setCurrentItem(self._items[self.idx])
+
+    # ── adapt / test sets and moving images (sidebar context menu) ──
+    def _set_of(self, info) -> str:
+        part = info.path.relative_to(info.folder).parts
+        return part[0].lower() if len(part) > 1 and part[0].lower() in SETS else ""
+
+    def _sets(self) -> bool:
+        return any(self._set_of(info) for info in self.images)
+
+    def _selected(self) -> list[int]:
+        return sorted(int(it.data(0, Qt.UserRole)) for it in self.tree.selectedItems()
+                      if it.data(0, Qt.UserRole) is not None)
+
+    def _tree_menu(self, pos) -> None:
+        it = self.tree.itemAt(pos)
+        if it is None or it.data(0, Qt.UserRole) is None:
+            return
+        if not it.isSelected():
+            self.tree.clearSelection(); it.setSelected(True)
+        sel = self._selected()
+        menu = QMenu(self)
+        menu.addAction(f"{len(sel)} image{'s' if len(sel) > 1 else ''} selected").setEnabled(False)
+        menu.addSeparator()
+        menu.addAction("Sort out…", lambda: self._sort_out(sel))
+        if self._sets():
+            here = {self._set_of(self.images[i]) for i in sel}
+            for name in SETS:
+                a = menu.addAction(f"Move to {name}", lambda n=name: self._move_to_set(sel, n))
+                a.setEnabled(here != {name})
+        menu.exec(self.tree.viewport().mapToGlobal(pos))
+
+    def _move(self, moves: list) -> None:
+        """moves: (index, new folder, new path). Reloads the study's images afterwards."""
+        cur = self.images[self.idx].path if self.idx >= 0 else None
+        gone = {self.images[i].path for i, _, _ in moves}
+        errors = []
+        for i, folder, new in moves:
+            info = self.images[i]
+            try:
+                move_image(info.folder, info.path, folder, new)
+            except OSError as e:
+                errors.append(f"{info.path.name}: {e}")
+        if errors:
+            QMessageBox.warning(self, "Not moved", "\n".join(errors))
+        pos = self.visible.index(self.idx) if self.idx in self.visible else 0
+        after = [self.images[i].path for i in self.visible[pos:] + self.visible[:pos][::-1]
+                 if self.images[i].path not in gone]
+        self.images = self.study.images()
+        self.idx = -1
+        self._build_tree()
+        paths = [info.path for info in self.images]
+        target = cur if cur in paths else next((p for p in after if p in paths), None)
+        if target is not None:
+            self.go_to(paths.index(target))
+
+    def _sort_out(self, sel: list[int]) -> None:
+        names = "\n".join(self.images[i].path.name for i in sel[:8]) + ("\n…" if len(sel) > 8 else "")
+        first = self.images[sel[0]]
+        out = first.folder.parent / f"{first.folder.name}-aussortiert"
+        if QMessageBox.question(self, "Sort out", f"Move {len(sel)} image{'s' if len(sel) > 1 else ''} with "
+                                f"their reviews out of the study, to\n{out}?\nNothing is deleted.\n\n{names}") \
+                != QMessageBox.Yes:
+            return
+        moves = []
+        for i in sel:
+            info = self.images[i]
+            root = info.folder.parent / f"{info.folder.name}-aussortiert"
+            moves.append((i, root, root / info.path.relative_to(info.folder)))
+        self._move(moves)
+
+    def _move_to_set(self, sel: list[int], name: str) -> None:
+        moves = []
+        for i in sel:
+            info = self.images[i]
+            if self._set_of(info) == name:
+                continue
+            rel = info.path.relative_to(info.folder)
+            rel = rel.relative_to(rel.parts[0]) if self._set_of(info) else Path(rel.name)
+            moves.append((i, info.folder, info.folder / name / rel))
+        self._move(moves)
 
     def _status_of(self, i: int) -> str:
         info = self.images[i]
@@ -561,20 +821,44 @@ class MainWindow(QMainWindow):
             return ST_DONE
         return ST_SEG if has_cellpose_cache(info.folder, info.path, self.study.settings.cellpose) else ST_WAIT
 
+    def _save_progress(self) -> None:
+        if self.study is not None and self.study.file:
+            save_progress(self.study.file, len(self._reviewed), len(self.images))
+
     def _refresh_item(self, i: int) -> None:
         it = self._items.get(i)
         if it is None:
             return
         info = self.images[i]
         st = self._status_of(i)
+        if (st == ST_DONE) != (i in self._reviewed):
+            (self._reviewed.add if st == ST_DONE else self._reviewed.discard)(i)
+            self._save_progress()
         rv = Review.load(info.folder, info.path)
         sun = "  ☀︎" if rv.display else ""
         noted = "  ❝" if rv.note or rv.notes or rv.marks else ""
-        off = "⊘ " if not is_counted(info, rv, self.study.settings) else ""
-        it.setText(0, f"{off}{st}  {info.path.name}{sun}{noted}")
-        it.setForeground(0, QColor("#8A8F99") if off else QColor(self.palette().text().color()))
-        it.setToolTip(0, self.failed.get(str(info.path), str(info.path)))
-        it.setText(1, info.marker)
+        old = self._is_outdated(rv)
+        off = not is_counted(info, rv, self.study.settings)
+        t = T()
+        name, col = {ST_WAIT: ("st_wait", "fg_muted"), ST_RUN: ("st_run", "accent_warn"), ST_SEG: ("st_seg", "fg_secondary"),
+                     ST_DONE: ("st_done", "state_finished"), ST_ERR: ("st_err", "accent_error")}[st]
+        from .icons import icon
+        it.setIcon(0, icon("st_off" if off else name, t["fg_muted" if off else col], 14))
+        it.setText(0, f"{info.path.name}{sun}{noted}")
+        it.setForeground(0, QColor(T()["fg_muted"]) if off else QColor(self.palette().text().color()))
+        what = {ST_WAIT: "Not segmented", ST_RUN: "Running", ST_SEG: "Segmented", ST_DONE: "Reviewed",
+                ST_ERR: "Failed"}[st] + (", not counted (E)" if off else "")
+        if old:
+            from ..i18n import tr
+            what += "\n" + tr(OUTDATED_HINT)
+        it.setToolTip(0, f"{what}\n{self.failed.get(str(info.path), str(info.path))}")
+        cls = image_class(info, rv, self.study.settings)
+        it.setText(1, cls if self.study.settings.classify_folders else info.marker)
+        if cls:
+            it.setForeground(1, QColor(T()[{"include": "state_finished", "maybe": "accent_warn"}.get(cls, "fg_muted")]))
+        if old:                             # in the narrow right column: never cut off like a suffix
+            it.setText(1, f"⟲ {it.text(1)}".strip()); it.setForeground(1, QColor(T()["accent_warn"]))
+            it.setToolTip(1, it.toolTip(0))
 
     def _tree_changed(self, cur, _prev) -> None:
         if cur is None:
@@ -600,13 +884,21 @@ class MainWindow(QMainWindow):
         info = self.images[i]
         self.img = load_image(info.path)
         self.review = Review.load(info.folder, info.path)
+        self._take_pale(info)
         self.undo_stack.clear()
         self.selected = 0
+        self.sel_prop = -1
         self._set_enabled(True)
         m = info.meta
         bits = [f"{ROLE_LABELS[k].lower()}: {m[k]}" for k in META_ROLES if m.get(k)]
-        self.footer.setText(f"{info.path.name}   ·   " + "  ·  ".join(bits))
+        self.crumb.setText(info.path.name); self.crumb.setToolTip(", ".join(bits))
         self._recompute(fit=True)
+        if not self.unsegmented and not self.review.workflow:      # first time with this workflow
+            self.review.workflow = self._workflow_now()
+            if self.review.workflow:
+                self.review.save(info.folder, info.path)
+        self._mark_edge()
+        self.set_round(self._auto_round())
 
     # ── analysis / redraw ───────────────────────────────────
     def _recompute(self, fit: bool = False) -> None:
@@ -621,6 +913,8 @@ class MainWindow(QMainWindow):
             if cp is None:
                 cp = np.zeros(self.img.shape[:2], np.int32)
             self.result = analyze(info.folder, info.path, self.img, self.study.settings, self.review, cp)
+            if self.result.pins_changed:
+                self.review.save(info.folder, info.path)
         finally:
             QApplication.restoreOverrideCursor()
         if self.selected and self._row(self.selected) is None:
@@ -636,6 +930,7 @@ class MainWindow(QMainWindow):
         self._fill_table()
         self._update_detail()
         self._update_status()
+        self._update_review()
 
     def _draw_fields(self) -> None:
         cm = self.result.cells.get(self.selected)
@@ -647,26 +942,78 @@ class MainWindow(QMainWindow):
         self.view.set_fields(pts, self.study.settings.i0_field_size)
 
     def _render_base(self, fit: bool = False) -> None:
-        if self.view_mode == "rgb" or self.result is None:
+        self.view.set_pixmap(self._base(self.view_mode), fit=fit)
+        if self.split_on:
+            self.view2.set_pixmap(self._base(self.split_combo.currentData()))
+            self._link(self.view, self.view2)
+        self._label_panes()
+
+    def _base(self, mode: str) -> np.ndarray:
+        """The picture for a view mode (display only, never measured)."""
+        rgb = self._contrast_image() if mode == "contrast" and self.img is not None else None
+        if rgb is not None:
+            pass
+        elif mode in ("rgb", "contrast") or self.result is None:      # enhanced view not prepared: original
             rgb = self.img.astype(np.uint8)
             if self.review.display:                       # brightness/contrast/gamma: view only
                 from .. import display_adjust as da
                 adj = da.apply(rgb.astype(np.float32) / 255.0, self.review.display)
                 rgb = (adj * 255.0 + 0.5).astype(np.uint8)
         else:
-            if self.view_mode == "dab":
+            if mode == "dab":
                 ch = self.result.stains[..., 1]
             else:
                 i0 = float(np.median(self.result.gray))
                 ch = -np.log10(np.clip(self.result.gray, 1, None) / i0)
             v = np.clip(ch / OD_DISPLAY_MAX, 0, 1)
             from matplotlib import colormaps
-            if self.view_mode == "dab":
+            if mode == "dab":
                 g = (255 * (1 - v)).astype(np.uint8)
                 rgb = np.stack([g, g, g], axis=-1)
             else:
                 rgb = (colormaps["magma_r"](v)[..., :3] * 255).astype(np.uint8)
-        self.view.set_pixmap(rgb, fit=fit)
+        return rgb
+
+    # ── split view ──────────────────────────────────────────
+    def toggle_split(self) -> None:
+        """V: the image twice, side by side, zoom and pan linked; right side Grey OD by default."""
+        self.split_on = not self.split_on
+        _remember(split=self.split_on)
+        self.rail.buttons["split"].setChecked(self.split_on)
+        self.view2.setVisible(self.split_on); self.split_combo.setVisible(self.split_on)
+        self.view.twin = self.view2 if self.split_on else None
+        if self.split_on and self.result is not None:
+            v2 = self.view2
+            v2.set_pixmap(self._base(self.split_combo.currentData()))
+            v2.set_cells(self.result.labels, self.result.rows, self.selected)
+            v2.set_marks(self.review.marks)
+            v2.set_proposals((self.review.proposals or []) if self.round >= 2 and self._pale_round() else [], self.sel_prop)
+            v2.set_contours_visible(self.view.contours_visible); v2.set_fields_visible(self.view.fields_visible)
+            v2.set_fill(self.view.fill_kept, self.view.fill_alpha)
+            self._draw_fields()
+            QTimer.singleShot(0, lambda: self._link(self.view, self.view2))   # after the layout gave it its size
+        self._label_panes()
+
+    def _split_mode_changed(self) -> None:
+        _remember(split_mode=self.split_combo.currentData())
+        if self.split_on and self.img is not None:
+            self.view2.set_pixmap(self._base(self.split_combo.currentData()))
+            self._label_panes()
+
+    def _link(self, a, b) -> None:
+        """Both sides show the same spot at the same zoom."""
+        if not self.split_on or self._linking:
+            return
+        self._linking = True
+        try:
+            b._apply_view(*a._view)
+        finally:
+            self._linking = False
+
+    def _label_panes(self) -> None:
+        names = dict(VIEWS)
+        for lb, mode in zip(self.pane_labels, (self.view_mode, self.split_combo.currentData())):
+            lb.setText(names.get(mode, mode)); lb.adjustSize(); lb.setVisible(self.split_on)
 
     def _sync_controls(self) -> None:
         r = self.result
@@ -676,16 +1023,19 @@ class MainWindow(QMainWindow):
                       (self.thr_spin, lambda: self.thr_spin.setValue(r.threshold)),
                       (self.cb_only_this, lambda: self.cb_only_this.setChecked(own))):
             w.blockSignals(True); fn(); w.blockSignals(False)
-        self.banner.setText("Not segmented yet – File › Segmentation …, or ⋯ › Segment this image"
+        self.banner.setText("Not segmented yet – File › Segmentation …"
                             if self.unsegmented else r.note)
-        self.b_done.setText("↺ Undo reviewed (Enter)" if self.review.reviewed else "✔ Image reviewed (Enter)")
+        if not self.unsegmented and self._is_outdated(self.review):
+            from ..i18n import tr
+            self.banner.setText((self.banner.text() + "  " + tr(OUTDATED_HINT)).strip())
+        self._done_text()
 
     def _fill_table(self) -> None:
         rows = self.result.rows
         n = {k: 0 for k in ("confirmed", "kept", "warn", "excluded", "discarded")}
         for r in rows:
             n[state_of(r)] += 1
-        label = {"confirmed": "confirmed", "kept": "open", "warn": "I₀ warning", "excluded": "no background",
+        label = {"confirmed": "confirmed", "kept": "open", "warn": "I₀ warning", "excluded": "excluded",
                  "discarded": "discarded"}
         todo = n["confirmed"] + n["kept"] + n["warn"]
         self.img_name.setText(self.images[self.idx].path.name if self.idx >= 0 else "")
@@ -701,8 +1051,9 @@ class MainWindow(QMainWindow):
         self.table.blockSignals(True)
         self.table.setSortingEnabled(False)
         self.table.setRowCount(len(rows))
-        colors = {"discarded": QColor("#8A8F99"), "excluded": QColor("#975E0C"), "warn": QColor("#975E0C"),
-                  "confirmed": QColor("#1B7A4D")}
+        t = T()
+        colors = {"discarded": QColor(t["fg_muted"]), "excluded": QColor(t["accent_warn"]),
+                  "warn": QColor(t["accent_warn"]), "confirmed": QColor(t["state_finished"])}
         shown = {"open": "kept"}
         for i, r in enumerate(rows):
             hint = []
@@ -762,10 +1113,10 @@ class MainWindow(QMainWindow):
         r = self._row(self.selected)
         self.b_discard.setEnabled(r is not None)
         self.b_confirm.setEnabled(bool(r and r["status"] == STATUS_KEPT))
-        self.b_confirm.setText("Undo confirm (C)" if r and r.get("confirmed") else "✔ Confirm (C)")
+        self.b_confirm.setText("Undo Confirm (C)" if r and r.get("confirmed") else "Confirm (C)")
         self.b_note.setEnabled(r is not None)
         self.b_redraw.setEnabled(r is not None or self._per_image())
-        self.b_redraw.setText("New image I₀ fields (R)" if self._per_image() else "New I₀ fields (R)")
+        self.b_redraw.setText("New image I₀ fields (R)" if self._per_image() else "New I₀ Fields (R)")
         self.b_delete.setVisible(bool(r and r["manual"]))      # only a contour drawn by hand
         if r is None:
             self.panel.show_cell(None)
@@ -786,7 +1137,7 @@ class MainWindow(QMainWindow):
         kept = sum(r["status"] == STATUS_KEPT for r in rows)
         conf = sum(bool(r.get("confirmed")) for r in rows)
         nouns = "nuclei" if self.study and self.study.target == TARGET_NUCLEUS else "cells"
-        self.status.setText(f"Image {pos}/{len(self.visible)} · {conf}/{kept} {nouns} confirmed" + (f" · {cp}" if cp else ""))
+        self.status.setText(f"Image {pos}/{len(self.visible)}, {conf}/{kept} {nouns} confirmed" + (f", {cp}" if cp else ""))
 
     # ── review edits ────────────────────────────────────────
     def _edit(self, fn) -> None:
@@ -800,18 +1151,22 @@ class MainWindow(QMainWindow):
     def undo(self) -> None:
         if self.undo_stack:
             info = self.images[self.idx]
+            props = self.review.proposals
             self.review = self.undo_stack.pop()
+            if self.review.proposals is None:
+                self.review.proposals = props
             self.review.save(info.folder, info.path)
             self._recompute()
             self._refresh_item(self.idx)
 
     def select_cell(self, cid: int) -> None:
-        self.selected = cid
+        self.selected, self.sel_prop = cid, -1
         if self.result:
             self.view.restyle(self.result.rows, cid)
             self._draw_fields()
             self._fill_table()
             self._update_detail()
+            self._update_review()
 
     def _table_selection(self) -> None:
         items = self.table.selectedItems()
@@ -822,38 +1177,51 @@ class MainWindow(QMainWindow):
             if r:
                 self.view.zoom_to(r["x"], r["y"], 300)
 
-    def toggle_discard(self) -> None:
+    def _decide(self, val: str) -> None:
+        """C / X / U on the selected nucleus (or pale candidate). The same key again takes
+        a decision back. Round 1 then goes on to the next open nucleus."""
+        if self.sel_prop >= 0 and self.review.proposals:
+            i = self.sel_prop
+            self._edit(lambda rv: pale.decide(rv, i, val, MANUAL_ID_BASE))
+            if self.round != 2:
+                self._update_review(); return
+            nxt = pale.next_open(self.review.proposals, i)
+            if nxt >= 0:
+                self.select_proposal(nxt, center=True)
+            else:                               # round 2 done: on to the whole image
+                self.sel_prop = -1
+                self.set_round(3)
+            return
         r = self._row(self.selected)
         if not r:
             return
-        def fn(rv: Review):
-            if r["cell"] in rv.discarded:
-                rv.discarded.remove(r["cell"])
+        cid = r["cell"]
+        again = (dc.value(self.review, cid) == val if val == dc.UNSURE
+                 else cid in (self.review.discarded if val == dc.NOT_NUCLEUS else self.review.confirmed))
+        self._edit(lambda rv: dc.undo(rv, cid) if again else dc.decide(rv, cid, val))
+        if not again and self.round == 1:
+            done, total = self._round_counts()[1]
+            if done >= total:                   # round 1 done: on to the pale nuclei (or round 3)
+                self.set_round(2)
             else:
-                rv.discarded.append(r["cell"])
-                if r["cell"] in rv.confirmed:
-                    rv.confirmed.remove(r["cell"])
-        self._edit(fn)
+                self.next_nucleus()
 
-    def toggle_confirm(self) -> None:
-        """C: confirm the selected counted cell (green) and go to the next open one; C again undoes."""
+    def approve(self) -> None:
+        self._decide(pale.NUCLEUS)
+
+    def reject(self) -> None:
+        self._decide(dc.NOT_NUCLEUS)
+
+    def mark_unsure(self) -> None:
+        self._decide(dc.UNSURE)
+
+    def delete_key(self) -> None:
+        """Del: a contour drawn by hand goes; any other nucleus is rejected."""
         r = self._row(self.selected)
-        if not r or r["status"] != STATUS_KEPT:
-            return
-        cid, undo = r["cell"], bool(r.get("confirmed"))
-        def fn(rv: Review):
-            if undo:
-                rv.confirmed.remove(cid)
-            else:
-                rv.confirmed.append(cid)
-        self._edit(fn)
-        if not undo:
-            rows = self.result.rows
-            i = next((k for k, x in enumerate(rows) if x["cell"] == cid), -1)
-            nxt = next((x for x in rows[i + 1:] + rows[:i] if x["status"] == STATUS_KEPT and not x.get("confirmed")), None)
-            if nxt:
-                self.select_cell(nxt["cell"])
-                self.view.centerOn(nxt["x"], nxt["y"])
+        if r and r["manual"] and self.sel_prop < 0:
+            self.delete_manual()
+        else:
+            self.reject()
 
     def _open_cells(self, with_warning: bool = True) -> list[int]:
         return [r["cell"] for r in self.result.rows if r["status"] == STATUS_KEPT and not r.get("confirmed")
@@ -863,7 +1231,7 @@ class MainWindow(QMainWindow):
         """Every open cell without an I₀ warning – those need a look, one by one."""
         open_ = self._open_cells(with_warning=False) if self.result else []
         if open_:
-            self._edit(lambda rv: rv.confirmed.extend(c for c in open_ if c not in rv.confirmed))
+            self._edit(lambda rv: [dc.decide(rv, c, pale.NUCLEUS) for c in open_])
 
     def add_mark(self, x: float, y: float, r: float) -> None:
         """Tool 4 next to the cells: a comment circle anywhere in the image."""
@@ -904,12 +1272,12 @@ class MainWindow(QMainWindow):
             section("Circles in the image")
             for k, m in enumerate(rv.marks):
                 first = m["text"].splitlines()[0][:60] if m["text"] else ""
-                entry(f"{k + 1}  ·  {first}", m["text"],
+                entry(f"{k + 1}, {first}", m["text"],
                       lambda _=False, m=m: self.view.zoom_to(m["x"], m["y"], 4 * m["r"] + 80))
         if cell_notes:
             section(f"{self.panel.noun}s" if self.panel.noun == "Cell" else "Nuclei")
             for cid, t in sorted(cell_notes):
-                entry(f"#{cid}  ·  {t.splitlines()[0][:60]}", t, lambda _=False, c=cid: self._jump_to(c))
+                entry(f"#{cid}, {t.splitlines()[0][:60]}", t, lambda _=False, c=cid: self._jump_to(c))
         if not (rv.note or rv.marks or cell_notes):
             self.notes_l.addWidget(QLabel("No notes yet.", objectName="caption"))
         n = bool(rv.note) + len(rv.marks) + len(cell_notes)
@@ -927,7 +1295,7 @@ class MainWindow(QMainWindow):
         if self.result is None:
             return
         r = self._row(cid) if cid else None
-        title = f"Note · {self.panel.noun} #{cid}" if r else "Note · this image"
+        title = f"Note, {self.panel.noun} #{cid}" if r else "Note, this image"
         old = self.review.notes.get(str(cid), "") if r else self.review.note
         text = edit_note(self, title, old)
         if text is None or text == old:
@@ -953,6 +1321,7 @@ class MainWindow(QMainWindow):
         key = IMAGE_KEY if self._per_image() else str(r["cell"])
         def fn(rv: Review):
             rv.i0_fields.pop(key, None)
+            rv.i0_auto.pop(key, None)
             rv.i0_seed[key] = int(rv.i0_seed.get(key, 0)) + 1
         self._edit(fn)
 
@@ -988,11 +1357,14 @@ class MainWindow(QMainWindow):
         self._edit(lambda rv: rv.i0_fields.__setitem__(key, fields))
 
     def add_manual(self, pts: list) -> None:
+        """You drew it, so it is a nucleus: confirmed at once (round 3 keeps the pen)."""
         def fn(rv: Review):
             rv.manual.append([[round(x, 1), round(y, 1)] for x, y in pts])
-        self.selected = MANUAL_ID_BASE + len(self.review.manual)
+            dc.decide(rv, MANUAL_ID_BASE + len(rv.manual) - 1, pale.NUCLEUS, by="drawn")
+        self.selected, self.sel_prop = MANUAL_ID_BASE + len(self.review.manual), -1
         self._edit(fn)
-        self.set_tool(TOOL_SELECT)
+        if self.round != 3:
+            self.set_tool(TOOL_SELECT)
 
     def delete_manual(self) -> None:
         r = self._row(self.selected)
@@ -1004,9 +1376,19 @@ class MainWindow(QMainWindow):
             rv.manual.pop(k)
             # later drawn cells shift down one id
             rv.discarded = [d if d < cid else d - 1 for d in rv.discarded if d != cid]
-            for store in (rv.i0_fields, rv.i0_seed):
+            rv.confirmed = [d if d < cid else d - 1 for d in rv.confirmed if d != cid]
+            for p in rv.proposals or []:            # a pale nucleus taken back was not one
+                c = p.get("cell")
+                if c == cid:
+                    p["state"], p["cell"] = "rejected", None
+                elif c and c > cid:
+                    p["cell"] = c - 1
+            for store in (rv.i0_fields, rv.i0_seed, rv.i0_auto, rv.decisions, rv.notes):
                 moved = {}
                 for key, v in store.items():
+                    if not key.isdigit():               # "image": the per-image fields
+                        moved[key] = v
+                        continue
                     c = int(key)
                     if c == cid:
                         continue
@@ -1016,31 +1398,52 @@ class MainWindow(QMainWindow):
         self._edit(fn)
 
     def toggle_reviewed(self) -> None:
+        """The foot button on a finished image: take "reviewed" back."""
         if self.result is None:
             return
-        open_ = self._open_cells(with_warning=False)
-        warned = len(self._open_cells()) - len(open_)
-        if not self.review.reviewed and (open_ or warned):
-            nouns = "nuclei" if self.panel.noun == "Nucleus" else "cells"
-            box = QMessageBox(QMessageBox.Question, "Image reviewed",
-                              f"{len(open_) + warned} counted {nouns} are not confirmed yet"
-                              + (f" ({warned} with an I₀ warning – these stay open unless you confirm them one by one)"
-                                 if warned else "") + ". Only confirmed ones enter summary.csv.", parent=self)
-            b_all = box.addButton("Confirm all and finish", QMessageBox.AcceptRole)
-            b_keep = box.addButton("Finish, leave them open", QMessageBox.DestructiveRole)
+        if self.review.reviewed:
+            self._edit(lambda rv: setattr(rv, "reviewed", False))
+            self._update_study_button()
+        else:
+            self.enter_key()
+
+    def enter_key(self) -> None:
+        """Enter: rounds 1 and 2 go to the next round (open ones stay open); round 3 finishes
+        the image and opens the next unfinished one. A finished image: just the next one."""
+        if self.result is None:
+            return
+        if self.review.reviewed:
+            self._next_unfinished(); return
+        if self.round < 3:
+            self.set_round(self.round + 1); return
+        c = self._round_counts()
+        left = (c[1][1] - c[1][0]) + ((c[2][1] - c[2][0]) if c[2] else 0)
+        if left:
+            box = QMessageBox(QMessageBox.Question, "Finish image",
+                              f"{left} nuclei are still open. Open ones do not count, and training ignores them.",
+                              parent=self)
+            b_go = box.addButton("Go to the first open one", QMessageBox.AcceptRole)
+            b_fin = box.addButton("Finish anyway", QMessageBox.DestructiveRole)
             box.addButton(QMessageBox.Cancel)
             box.exec()
-            if box.clickedButton() == b_all:
-                def fn(rv: Review):
-                    rv.confirmed.extend(c for c in open_ if c not in rv.confirmed)
-                    rv.reviewed = True
-                self._edit(fn)
-                self._update_study_button()
+            if box.clickedButton() == b_go:
+                self.set_round(1 if c[1][0] < c[1][1] else 2); return
+            if box.clickedButton() != b_fin:
                 return
-            if box.clickedButton() != b_keep:
-                return
-        self._edit(lambda rv: setattr(rv, "reviewed", not rv.reviewed))
+        self._edit(lambda rv: setattr(rv, "reviewed", True))
         self._update_study_button()
+        self._next_unfinished()
+
+    def _next_unfinished(self) -> None:
+        """The next image in the list that is not finished yet (wrapping round)."""
+        order = self.visible
+        if self.idx not in order:
+            return
+        k = order.index(self.idx)
+        for i in order[k + 1:] + order[:k]:
+            info = self.images[i]
+            if not Review.load(info.folder, info.path).reviewed:
+                self.go_to(i); return
 
     def _save_study(self) -> None:
         self.study.save()
@@ -1071,24 +1474,277 @@ class MainWindow(QMainWindow):
         dlg.finished.connect(lambda *_: self._build_tree())
         dlg.open()
 
-    def rerun_cellpose(self) -> None:
-        info = self.images[self.idx]
-        self.worker.force(info.folder, info.path, self.study.settings.cellpose)
-
     # ── tools / view ────────────────────────────────────────
     def set_tool(self, tool: str) -> None:
-        for b in self.tool_group.buttons():
-            b.setChecked(b.property("tool") == tool)
-        self.view.set_tool(tool)
+        self.rail.set_tool(tool)
+        self.view.set_tool(tool)            # the right side of the split only selects and pans
 
     def set_view_mode(self, mode: str) -> None:
         self.view_mode = mode
+        if mode != "contrast":
+            self._plain_view = mode                  # K off goes back here, not always to the original
+        self.rail.set_contrast(mode == "contrast")
         if self.img is not None:
+            self._render_base()
+
+    def _contrast_image(self) -> np.ndarray | None:
+        """Display only, never measured. Prepared by File › Segmentation (~5 s an image); None = not yet."""
+        info = self.images[self.idx]
+        if getattr(self, "_contrast", (None,))[0] != info.path:
+            self._contrast = (info.path, cached_contrast(info.folder, info.path))
+        return self._contrast[1]
+
+    def toggle_contrast(self) -> None:
+        if self.view_mode == "contrast" and self.img is not None and self._contrast_image() is None:
+            self._prepare_contrast()                 # showing the original as a stand-in: K means "compute it"
+            return
+        mode = getattr(self, "_plain_view", "rgb") if self.view_mode == "contrast" else "contrast"
+        self.view_combo.setCurrentIndex(self.view_combo.findData(mode))
+        if mode == "contrast":
+            self._prepare_contrast()
+
+    def _prepare_contrast(self) -> None:
+        """Asked for by the user (K, the view menu): compute the enhanced view once, with a wait window,
+        and keep it in the cache. Opening an image never computes it."""
+        if self.img is None or self._contrast_image() is not None:
+            return
+        from PySide6.QtCore import QEventLoop
+        from PySide6.QtWidgets import QProgressDialog
+        from ..segment import save_contrast
+        from .review_mode import Job
+        info, img = self.images[self.idx], self.img
+        dlg = QProgressDialog(tr("Preparing the enhanced view … about 5 s, once per image."), "", 0, 0, self)
+        dlg.setWindowTitle(tr("Enhanced contrast")); dlg.setCancelButton(None)
+        dlg.setWindowModality(Qt.WindowModal); dlg.setMinimumDuration(0); dlg.show()
+        loop, err = QEventLoop(), []
+        job = Job(lambda: save_contrast(info.folder, info.path, img), self)
+        job.done.connect(lambda _r, e: (err.append(e), loop.quit()))
+        job.start(); loop.exec(); job.wait()
+        dlg.close()
+        if err and err[0]:
+            QMessageBox.warning(self, tr("Enhanced contrast"), err[0])
+            return
+        self._contrast = (None, None)
+        if self.images[self.idx].path == info.path:
             self._render_base()
 
     def cycle_view(self) -> None:
         keys = [k for k, _ in VIEWS]
         self.view_combo.setCurrentIndex((keys.index(self.view_mode) + 1) % len(keys))
+
+    # ── review mode: rounds ─────────────────────────────────
+    def _queue(self) -> list[int]:
+        """Round 1: the nuclei the models found, in reading order (drawn ones are decided already)."""
+        rows = [{**r, "status": "kept"} for r in (self.result.rows if self.result else [])
+                if not r["manual"] and not r.get("edge")]
+        return rq.order(rows, "spatial")
+
+    def _decided(self, cid: int) -> bool:
+        """Unsure counts as decided: it does not come back (Finn, 2026-12-07)."""
+        return (cid in self.review.confirmed or cid in self.review.discarded
+                or dc.value(self.review, cid) == dc.UNSURE)
+
+    def _props(self) -> list:
+        """Pale candidates that take part (not cut off by the edge)."""
+        return [p for p in (self.review.proposals or []) if not p.get("edge")]
+
+    def _pale_round(self) -> bool:
+        return pale_round(self.study.pipeline if self.study else None)
+
+    def _round_counts(self) -> dict:
+        ids = self._queue()
+        props = self.review.proposals
+        return {1: (sum(self._decided(c) for c in ids), len(ids)),
+                2: None if props is None or not self._pale_round() else (sum(p["state"] != "" for p in self._props()), len(self._props())),
+                3: None}
+
+    def _auto_round(self) -> int:
+        if self.review.reviewed or self.unsegmented:
+            return 3 if self.review.reviewed else 1
+        c = self._round_counts()
+        if c[1][0] < c[1][1]:
+            return 1
+        if not self._pale_round():
+            return 3
+        return 2 if c[2] is None or c[2][0] < c[2][1] else 3
+
+    def set_round(self, n: int) -> None:
+        """1 on the original, 2 and 3 in the enhanced view; 3 with the pen."""
+        if self.result is None:
+            return
+        if n == 2 and not self._pale_round():
+            n = 3
+        self.round = n
+        self.view_combo.setCurrentIndex(self.view_combo.findData("rgb" if n == 1 else "contrast"))
+        self.set_tool(TOOL_DRAW if n == 3 else TOOL_SELECT)
+        if n == 2:
+            if self.sel_prop < 0 and self.review.proposals:
+                i = pale.next_open(self.review.proposals)
+                if i >= 0:
+                    self.select_proposal(i, center=True)
+                    return
+        elif n == 1:
+            self.sel_prop = -1
+            if self.selected not in self._queue() or self._decided(self.selected):
+                self.next_nucleus()
+                return
+        else:
+            self.sel_prop = -1
+        self._update_review()
+
+    def next_nucleus(self) -> None:
+        """Space: the next open nucleus of the round."""
+        if self.round == 2 and self.review.proposals:
+            i = pale.next_open(self.review.proposals, self.sel_prop)
+            if i >= 0 and i != self.sel_prop:
+                self.select_proposal(i, center=True)
+        elif self.round == 1:
+            ids = self._queue()
+            start = ids.index(self.selected) + 1 if self.selected in ids else 0
+            nxt = next((c for c in ids[start:] + ids[:start] if not self._decided(c) and c != self.selected), None)
+            if nxt is not None:
+                self._goto_cell(nxt)
+            else:
+                self._update_review()
+
+    def next_unsure(self) -> None:
+        """Round 3: go through the nuclei marked unsure, one after the other."""
+        rows = [r["cell"] for r in self.result.rows if r.get("unsure")] if self.result else []
+        props = [i for i, p in enumerate(self.review.proposals or []) if p["state"] == dc.UNSURE and not p.get("edge")]
+        items = [("c", c) for c in rows] + [("p", i) for i in props]
+        if not items:
+            return
+        cur = ("p", self.sel_prop) if self.sel_prop >= 0 else ("c", self.selected)
+        k = items.index(cur) + 1 if cur in items else 0
+        kind, v = items[k % len(items)]
+        if kind == "c":
+            self._goto_cell(v)
+        else:
+            self.select_proposal(v, center=True)
+
+    def back_nucleus(self) -> None:
+        if self.round == 2 and self.review.proposals:
+            props = self.review.proposals
+            i = next((k for k in range(self.sel_prop - 1, -1, -1) if props[k]["state"] != "approved"), -1)
+            if i >= 0:
+                self.select_proposal(i, center=True)
+        elif self.round == 1:
+            ids = self._queue()
+            if self.selected in ids and ids.index(self.selected) > 0:
+                self._goto_cell(ids[ids.index(self.selected) - 1])
+
+    def _centre(self, x: float, y: float) -> None:
+        """A jump puts the nucleus in the middle; from the whole image it zooms in first."""
+        if self.view.is_fit():
+            self.view.zoom_to(x, y, 450)
+        else:
+            self.view.centerOn(x, y)
+
+    def _goto_cell(self, cid: int) -> None:
+        self.select_cell(cid)
+        r = self._row(cid)
+        if r:
+            self._centre(r["x"], r["y"])
+
+    def select_proposal(self, i: int, center: bool = False) -> None:
+        self.sel_prop, self.selected = i, 0
+        if self.result:
+            self.view.restyle(self.result.rows, 0)
+            self._draw_fields()
+            self._update_detail()
+        if center:
+            d = self.review.proposals[i]
+            self._centre(d["x"], d["y"])
+        self._update_review()
+
+    def _done_text(self) -> None:
+        self.b_done.setText("↺ Undo Reviewed" if self.review.reviewed else
+                            "Finish image (Enter)" if self.round == 3 else "Next round (Enter)")
+
+    def _update_review(self) -> None:
+        """Steps, pale candidates, nucleus card and pill after any change."""
+        if self.result is None:
+            return
+        self._done_text()
+        props = self.review.proposals or []
+        self.steps.steps[2].setVisible(self._pale_round())
+        self.steps.set(self.round, self._round_counts())
+        self.view.set_proposals(props if self.round >= 2 and self._pale_round() else [], self.sel_prop)
+        on_prop = 0 <= self.sel_prop < len(props)
+        show = not on_prop and (self.round != 3 or self._row(self.selected) is not None)
+        self.panel.head.setVisible(show); self.panel.details.setVisible(show)
+        shape = self.result.labels.shape
+        contrast = self._contrast[1] if getattr(self, "_contrast", (None,))[0] == self.images[self.idx].path else None
+        state = {pale.NUCLEUS: "approved", dc.NOT_NUCLEUS: "rejected", dc.UNSURE: "unsure"}
+        self._sel_box = None                      # the current nucleus in image px, for the pill
+        if on_prop:
+            xs, ys = zip(*props[self.sel_prop]["poly"])
+            self._sel_box = (min(xs), min(ys), max(xs), max(ys))
+        elif self._row(self.selected):
+            yy, xx = np.nonzero(self.result.labels == self.selected)
+            if len(xx):
+                self._sel_box = (xx.min(), yy.min(), xx.max() + 1, yy.max() + 1)
+        if self.round == 3:
+            rv = self.review
+            drawn = sum(1 for d in rv.decisions.values() if d.get("by") == "drawn")
+            unsure = (sum(bool(r.get("unsure")) for r in self.result.rows)
+                      + sum(p["state"] == dc.UNSURE for p in self._props()))
+            self.card.set_unsure(unsure)
+            self.card.show_whole([(len(rv.confirmed), "Approved nuclei"), (sum(p["state"] == "approved" for p in props), "Of these pale"),
+                                  (drawn, "Drawn by hand"), (len(rv.discarded) + sum(p["state"] == "rejected" for p in props), "Rejected")],
+                                 "")
+        elif self.round == 2:
+            done, total = self._round_counts()[2] or (0, 0)
+            if on_prop:
+                d = props[self.sel_prop]
+                src = ", ".join(SOURCES.get(k, k) for k in d.get("src", []))
+                self.card.show_nucleus(f"Pale candidate {self.sel_prop + 1} of {len(props)}",
+                                       f"{state.get(d['state'], d['state']) or 'open'}, checker {d.get('p', 0):.2f}",
+                                       done, total, *zooms(self.img, polygon_mask(shape, d["poly"]), contrast))
+                self.card.source.setToolTip(f"Found by {src}")
+            elif self.review.proposals is None:
+                self.card.show_message("Pale nuclei", "Not searched yet for this image: File › Segmentation … "
+                                       "finds the pale candidates.")
+            elif not props:
+                self.card.show_message("Pale nuclei", "The models found no pale nucleus here. Go on with the whole image (G).")
+            else:
+                self.card.show_message("Pale nuclei", f"All {total} candidates decided. Go on with the whole image (G).", done, total)
+        else:
+            ids = self._queue()
+            done, total = self._round_counts()[1]
+            r = self._row(self.selected)
+            if r:
+                cid = r["cell"]
+                title = (f"Nucleus {ids.index(cid) + 1} of {total}" if cid in ids else "Drawn nucleus")
+                self.card.show_nucleus(title, state.get(dc.value(self.review, cid))
+                                       or ("approved" if cid in self.review.confirmed else
+                                           "rejected" if cid in self.review.discarded else "open"),
+                                       done, total, *zooms(self.img, self.result.labels == cid, contrast))
+            elif not ids:
+                self.card.show_message("Stained nuclei", "No nucleus found here yet.")
+            else:
+                self.card.show_message("Stained nuclei", f"All {total} decided. Go on with the pale nuclei.", done, total)
+        self._place_pill()
+
+    def _mark_edge(self) -> None:
+        if self.review.proposals and self.result is not None:
+            pale.mark_edge(self.review.proposals, self.result.labels.shape, self.study.settings.edge_margin)
+
+    def _place_pill(self) -> None:
+        box = getattr(self, "_sel_box", None)
+        if self.result is None or self.round == 3 or box is None:
+            self.pill.hide(); return
+        from PySide6.QtCore import QPointF, QRect
+        a, b = self.view.mapFromScene(QPointF(box[0], box[1])), self.view.mapFromScene(QPointF(box[2], box[3]))
+        self.pill.place(QRect(a, b))
+
+    def _take_pale(self, info) -> None:
+        """Round 2's candidates come from File › Segmentation; the review keeps them with their decisions."""
+        if self.review.proposals is None:
+            props = cached_pale(info.folder, info.path)
+            if props is not None:
+                self.review.proposals = props
+                self.review.save(info.folder, info.path)
 
     # ── worker callbacks ────────────────────────────────────
     def _index_of(self, path: str) -> int:
@@ -1109,6 +1765,9 @@ class MainWindow(QMainWindow):
         if i >= 0:
             self._refresh_item(i)
             if i == self.idx:
+                info = self.images[i]
+                self._contrast = (None, None)                 # prepared now
+                self._take_pale(info)
                 self._recompute()
         self._update_status()
 
@@ -1136,7 +1795,7 @@ class MainWindow(QMainWindow):
         from .brightness import BrightnessDialog
         cur = self.images[self.idx]
         same = [i for i in self.images if (i.proband, i.timepoint) == (cur.proband, cur.timepoint)]
-        label = f"subject {cur.proband} · {cur.timepoint}"
+        label = f"subject {cur.proband}, {cur.timepoint}"
         dlg = BrightnessDialog(self, cur, same, label, list(self.images))
         if dlg.exec() == QDialog.Accepted:
             self._after_display(dlg.applied)
@@ -1163,17 +1822,221 @@ class MainWindow(QMainWindow):
         self.banner.setText(f"Brightness changed for {n} image{'s' if n != 1 else ''} – display only, "
                             "measurements unchanged.")
 
-    def open_settings(self) -> None:
-        if self.study is None:
+    def open_settings(self, page: str = "general", field: str = "") -> None:
+        if self.study is None or not self.settle_workflow():
             return
         from .studies import StudySettings
-        dlg = StudySettings(self, self.study)
+        dlg = StudySettings(self, self.study, start_page=page)
+        if field:
+            QTimer.singleShot(0, lambda: reveal(dlg, field))
         dlg.exec()
         self.apply_display_prefs()
         if getattr(dlg, "switch_requested", False):
             self.choose_study()
         elif dlg.saved is not None:
             self.open_study(dlg.saved)
+
+    def open_setup(self, step: str = "", field: str = "") -> None:
+        """The study's workflow (US6), in its panel: set up only, processing stays here.
+        step: a step type to select first (⌘K), field: a label on its page to show."""
+        if self.workflow is None:
+            return
+        self.docks.raise_("workflow")
+        ed = self.workflow
+        nid = next((n.id for n in ed.pipe.nodes if n.type == step), None)
+        if nid:
+            ed.select(nid)
+            if field:
+                QTimer.singleShot(0, lambda: reveal(ed, field))
+
+    # ── Workflow panel (spec 002, step 3) ───────────────────
+    def _rescue_file(self) -> Path:
+        return app_support_dir() / "workflow_draft.json"
+
+    def _mount_workflow(self, sel: str | None = None) -> None:
+        """A fresh editor on the study as saved; a draft left by a crash is offered back."""
+        from .pipeline_editor import PipelineEditor
+        if self.workflow is not None:
+            self.workflow.shutdown(); self.workflow.setParent(None); self.workflow.deleteLater()
+        ed = self.workflow = PipelineEditor(self, self.study, self.images, panel=True, rescue=self._rescue_file())
+        self.wf_lay.addWidget(ed)
+        ed.applied.connect(self._workflow_applied)
+        ed.discarded.connect(lambda: self._mount_workflow(self.workflow.sel))
+        if sel:
+            ed.select(sel)
+        try:
+            left = json.loads(self._rescue_file().read_text("utf-8"))
+        except (OSError, ValueError):
+            return
+        if left.get("study_file") != self.study.file:
+            return
+        if QMessageBox.question(self, tr("Workflow"), tr("The workflow has changes that were never applied "
+                                                         "(the app closed unexpectedly). Restore them?")) \
+                == QMessageBox.Yes:
+            ed.load_draft(left["snapshot"])
+            self.docks.raise_("workflow")
+        else:
+            self._rescue_file().unlink(missing_ok=True)
+
+    def _workflow_applied(self, study) -> None:
+        sel = self.workflow.sel
+        self.open_study(study)              # new folders, objective, I₀ and edge margin apply now
+        if sel:
+            self.workflow.select(sel)
+        self.banner.setText(tr("Workflow applied."))
+
+    def settle_workflow(self) -> bool:
+        """E8: before the study changes or the app closes, an open draft is applied or discarded.
+        False = the user chose Cancel (or Apply did not get through its checks)."""
+        ed = self.workflow
+        if ed is None or not ed.n_changes:
+            return True
+        self.docks.raise_("workflow")
+        box = QMessageBox(QMessageBox.Question, tr("Workflow"),
+                          tr("The workflow has changes that are not applied yet."), parent=self)
+        b_apply = box.addButton(tr("Apply"), QMessageBox.AcceptRole)
+        b_discard = box.addButton(tr("Discard"), QMessageBox.DestructiveRole)
+        box.addButton(tr("Cancel"), QMessageBox.RejectRole)
+        box.setDefaultButton(b_apply)
+        box.exec()
+        if box.clickedButton() is b_apply:
+            return ed.apply()               # opens the saved study, so what follows sees it
+        if box.clickedButton() is b_discard:
+            self._rescue_file().unlink(missing_ok=True)
+            ed.n_changes = 0
+            return True
+        return False
+
+    # ── ⌘K search (spec 002, step 2) ─────────────────────────
+    def open_palette(self) -> None:
+        from .palette import Palette
+        recent = list(_recall("palette_recent") or [])
+        dlg = Palette(self, self._palette_hits(), recent)
+        dlg.field.setFocus()
+        if dlg.exec() and dlg.chosen is not None:
+            h = dlg.chosen
+            _remember(palette_recent=[h.id] + [k for k in recent if k != h.id][:9])
+            h.run()
+
+    def _palette_hits(self) -> list:
+        from .palette import Hit
+        hits: list = []
+        seen = set()
+
+        def walk(menu, where):
+            for a in menu.actions():
+                if a.menu() is not None:
+                    walk(a.menu(), a.menu().title()); continue
+                text = a.text().replace("&", "").strip()
+                if a.isSeparator() or not text or not a.isEnabled() or text in seen:
+                    continue
+                keys = a.shortcut().toString(QKeySequence.NativeText)
+                if text.endswith(")") and "  (" in text:          # "Brightness…  (B)": key in the text
+                    text, keys = text[:-1].split("  (", 1)
+                seen.add(text)
+                hits.append(Hit("Commands", text, a.trigger, sub=tr(where), keys=keys))
+        walk(self.menuBar(), "")
+        if self.study is None:
+            return hits
+        for title, keys, fn in (
+                ("Approve nucleus", "C", self.approve), ("Reject nucleus", "X", self.reject),
+                ("Mark as unsure", "U", self.mark_unsure), ("Next nucleus", "S", self.next_nucleus),
+                ("Next image", "→", lambda: self.go(+1)), ("Previous image", "←", lambda: self.go(-1)),
+                ("Fit image to window", "F", lambda: self.view.fit()), ("Split view", "V", self.toggle_split),
+                ("Note for this nucleus", "N", lambda: self.edit_note(self.selected)),
+                ("Image reviewed", "Enter", self.toggle_reviewed), ("Undo", "⌘Z", self.undo),
+                ("Choose Study…", "", self.choose_study), ("Settings…", "", self.open_settings)):
+            if title not in seen:
+                hits.append(Hit("Commands", title, fn, keys=keys))
+
+        for i, info in enumerate(self.images):
+            rel = info.path.parent.relative_to(info.folder) if info.path.is_relative_to(info.folder) else ""
+            hits.append(Hit("Images", info.path.name, lambda i=i: self._palette_image(i),
+                            sub=str(rel) if str(rel) != "." else "", words=[str(v) for v in info.meta.values()]))
+
+        from .studies import MOVES_TO, SETTINGS_PAGES, STEP_PAGE
+        step_of = {page: step for step, page in STEP_PAGE.items()}
+        for key, title, _sub in SETTINGS_PAGES:
+            where = tr("Workflow") if key in MOVES_TO else tr("Settings")
+            hits.append(Hit("Settings", title, lambda k=key: self._palette_setting(k, ""), sub=where))
+        for key, label in self._settings_fields():
+            page = tr(dict((k, t) for k, t, _ in SETTINGS_PAGES)[key])
+            hits.append(Hit("Settings", label, lambda k=key, f=label: self._palette_setting(k, f), sub=page))
+        self._palette_setting_step = step_of
+
+        # shortcut: reads every review file on each ⌘K; cache by file time if studies grow past ~500 images
+        for i, info in enumerate(self.images):
+            rv = self.review if i == self.idx and self.review is not None else Review.load(info.folder, info.path)
+            name = info.path.name
+            first = lambda t: t.strip().splitlines()[0][:80] if t.strip() else ""
+            if rv.note.strip():
+                hits.append(Hit("Notes", first(rv.note), lambda i=i: self._palette_note(i), sub=name,
+                                words=[rv.note]))
+            for cid, t in rv.notes.items():
+                if t.strip():
+                    hits.append(Hit("Notes", first(t), lambda i=i, c=int(cid): self._palette_note(i, cid=c),
+                                    sub=f"{name}, #{cid}", words=[t]))
+            for k, m in enumerate(rv.marks):
+                if m.get("text", "").strip():
+                    hits.append(Hit("Notes", first(m["text"]), lambda i=i, m=m: self._palette_note(i, mark=m),
+                                    sub=f"{name}, {tr('comment')} {k + 1}", words=[m["text"]]))
+        return hits
+
+    def _settings_fields(self) -> list[tuple[str, str]]:
+        """(page, label) of every field in the study settings, read once per study from a hidden dialog."""
+        if self.study is None:
+            return []
+        if getattr(self, "_fields_for", None) is self.study:
+            return self._fields
+        from PySide6.QtWidgets import QCheckBox, QFormLayout, QGroupBox, QRadioButton
+        from .studies import StudySettings
+        dlg = StudySettings(self, self.study, embedded=True)
+        out, seen = [], set()
+
+        def is_field_label(w: QLabel) -> bool:       # a form row's label, not a value shown in a label
+            lay = w.parentWidget().layout() if w.parentWidget() else None
+            if w.buddy() is not None:
+                return True
+            if isinstance(lay, QFormLayout):
+                return lay.getWidgetPosition(w)[1] == QFormLayout.LabelRole
+            return False
+
+        for key, idx in dlg._pages.items():
+            for w in dlg.stack.widget(idx).findChildren(QWidget):
+                if isinstance(w, QGroupBox):
+                    text = w.title()
+                elif isinstance(w, (QCheckBox, QRadioButton)) or isinstance(w, QLabel) and is_field_label(w):
+                    text = w.text()
+                else:
+                    continue
+                text = text.replace("&", "").strip()
+                text = text.rstrip(":").strip()
+                if 2 < len(text) <= 50 and text[0].isupper() and "\n" not in text and "<" not in text and (key, text) not in seen:
+                    seen.add((key, text)); out.append((key, text))
+        dlg.deleteLater()
+        self._fields_for, self._fields = self.study, out
+        return out
+
+    def _palette_image(self, i: int) -> None:
+        self.docks.raise_("image")
+        self.go_to(i)
+
+    def _palette_setting(self, page: str, field: str) -> None:
+        from .studies import MOVES_TO, STEP_PAGE
+        if page in MOVES_TO:
+            self.open_setup(step={p: s for s, p in STEP_PAGE.items()}.get(page, ""), field=field)
+        else:
+            self.open_settings(page, field)
+
+    def _palette_note(self, i: int, cid: int = 0, mark: dict | None = None) -> None:
+        self._palette_image(i)
+        self.docks.raise_("inspector")
+        if cid and self._row(cid):
+            self._jump_to(cid)
+            return
+        if mark is not None:
+            self.view.zoom_to(mark["x"], mark["y"], max(300, 3 * mark.get("r", 0)))
+        self.show_tab("notes")
 
     def show_help(self) -> None:
         from .help import HelpWindow
@@ -1211,7 +2074,45 @@ class MainWindow(QMainWindow):
             + (f" ({info['skipped']} not reviewed, skipped)" if info["skipped"] else "")
             + f".\n\n{info['folder']}" + (f"\n\nNotes:\n{notes}" if notes else ""))
 
+    # ── drag and drop: add images or folders to the study ───
+    @staticmethod
+    def _dropped(e) -> list[Path]:
+        md = e.mimeData()
+        return [Path(u.toLocalFile()) for u in md.urls() if u.isLocalFile()] if md.hasUrls() else []
+
+    def dragEnterEvent(self, e):
+        if self.study is not None and self._dropped(e):
+            self.drop_hint.setGeometry(self.tree.rect().adjusted(8, 8, -8, -8)); self.drop_hint.show()
+            e.acceptProposedAction()
+        else:
+            e.ignore()
+
+    def dragLeaveEvent(self, e):
+        self.drop_hint.hide()
+
+    def dropEvent(self, e):
+        self.drop_hint.hide()
+        paths = self._dropped(e)
+        if self.study is None or not paths:
+            return
+        e.acceptProposedAction()
+        QTimer.singleShot(0, lambda: self._after_drop(paths))      # the drag ends before the dialog opens
+
+    def _after_drop(self, paths: list[Path]) -> None:
+        from .dropdialog import add_dropped
+        if add_dropped(self, paths):
+            keep = self.images[self.idx].path if self.idx >= 0 else None
+            self.open_study(self.study)
+            back = next((i for i, info in enumerate(self.images) if info.path == keep), None)
+            if back is not None:
+                self.go_to(back)
+
     def closeEvent(self, e):
+        if not self.settle_workflow():
+            e.ignore(); return
+        if self.workflow is not None:
+            self.workflow.shutdown()
+        _remember(layout=self.docks.save())
         self.worker.shutdown()
         super().closeEvent(e)
 
@@ -1229,7 +2130,7 @@ class ExportDialog(QDialog):
         l.addWidget(QLabel("• cells.csv – one row per cell (long format for R)\n"
                            "• summary.csv – subject × group × timepoint × marker\n"
                            "• settings.json – the study with every parameter\n"
-                           "• overlays/ – PNG per image · nk_export.xlsx – both tables"))
+                           "• overlays/ – PNG per image, nk_export.xlsx – both tables"))
         self.only_reviewed = QCheckBox("reviewed images only"); self.only_reviewed.setChecked(True)
         self.with_excluded = QCheckBox("include discarded and excluded cells (flagged)")
         l.addWidget(self.only_reviewed); l.addWidget(self.with_excluded)
@@ -1241,7 +2142,7 @@ class ExportDialog(QDialog):
         if not_rev:
             warn.append(f"{not_rev} image(s) not reviewed yet")
         if warn:
-            w = QLabel("Before exporting:  " + " · ".join(warn), objectName="banner"); w.setWordWrap(True)
+            w = QLabel("Before exporting:  " + ", ".join(warn), objectName="banner"); w.setWordWrap(True)
             l.addWidget(w)
         l.addStretch(1)
         row = QHBoxLayout(); row.addStretch(1)
@@ -1283,7 +2184,7 @@ def make_app(argv=None) -> QApplication:
     icon = Path(__file__).resolve().parent.parent.parent / "assets" / "icon.png"
     if icon.exists():
         app.setWindowIcon(QIcon(str(icon)))
-    apply_look(app, _recall("theme") or "system")   # Settings › Display › Appearance
+    apply_look(app, "system")   # follows macOS light/dark (HIG: no app-specific appearance switch)
     return app
 
 

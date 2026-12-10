@@ -31,6 +31,16 @@ METHODS = (METHOD_HYBRID, METHOD_CELLPOSE, METHOD_THRESHOLD)
 # pilot images (Oct 2026): cpsam outlines the whole cell whatever it is fed;
 # InstanSeg finds pale and dark nuclei in one run, ~1 s per image, Apache-2.0.
 MODEL_INSTANSEG = "instanseg"
+# Nuclei: Cellpose 3 nuclei retrained on 14 confirmed C2C12 Ki67 images (research R1c, R1h–R1j):
+# 205 of 248 test nuclei, 30 of 40 pale (InstanSeg 154, 2 pale). Needs the model file and Cellpose 3.
+MODEL_FT = "nuclei_ft"
+
+
+def ft_available() -> bool:
+    from .detection.proposers import FT_MODEL, cellpose3_dir
+    from .paths import app_support_dir
+    m = app_support_dir() / FT_MODEL
+    return m.is_file() and m.with_name(m.name + ".json").is_file() and cellpose3_dir() is not None
 
 
 @dataclass
@@ -189,6 +199,9 @@ def run_cellpose(img: np.ndarray, p: CellposeParams,
                  stain_vectors: list | None = None) -> np.ndarray:
     if p.model == MODEL_INSTANSEG:
         return run_instanseg(img, p)
+    if p.model == MODEL_FT:
+        from .detection.proposers import nuclei_ft
+        return nuclei_ft(img)          # own input (c_wide of the original), whole image
     src = dab_input_image(img, stain_vectors) if p.input == "dab" else img
     if p.roi_mode != "dab":
         return _eval(src, p)
@@ -299,6 +312,9 @@ def cellpose_for_image(folder: Path, image: Path, img: np.ndarray,
         if p.model == MODEL_INSTANSEG:
             from importlib.metadata import version
             ver = version("instanseg-torch")
+        elif p.model == MODEL_FT:
+            from .detection.proposers import FT_MODEL
+            ver = Path(FT_MODEL).name
         else:
             import cellpose
             ver = getattr(cellpose, "version", "unknown")
@@ -388,3 +404,55 @@ def polygon_mask(shape: tuple[int, int], pts: list[tuple[float, float]]) -> np.n
         rr, cc = polygon(np.asarray(ys), np.asarray(xs), shape)
         m[rr, cc] = True
     return m
+
+
+# ── what File › Segmentation prepares besides the contours (opening an image computes nothing) ──
+def _extra(folder: Path, image: Path, name: str) -> Path:
+    return _cp_paths(folder, image)[0].with_name(_cp_paths(folder, image)[0].name.replace("_cellpose.npz", name))
+
+
+CONTRAST_JPEG = 95   # display only: ~0.4 grey values off on average, max ~10; ~500 KB instead of ~1.3 MB
+
+
+def cached_contrast(folder: Path, image: Path) -> np.ndarray | None:
+    """The enhanced view (HxWx3 uint8, display only, never measured) as saved; None = not prepared."""
+    from PIL import Image
+    try:
+        with Image.open(_extra(folder, image, "_contrast.jpg")) as im:
+            g = np.asarray(im.convert("L"))
+    except (OSError, ValueError):
+        return None
+    return np.repeat(g[..., None], 3, axis=-1)
+
+
+def save_contrast(folder: Path, image: Path, img: np.ndarray) -> None:
+    from PIL import Image
+    from .detection.contrast import contrast_rgb
+    Image.fromarray(contrast_rgb(img)[..., 0]).save(_extra(folder, image, "_contrast.jpg"), "JPEG",
+                                                    quality=CONTRAST_JPEG)
+
+
+def cached_pale(folder: Path, image: Path) -> list | None:
+    """Round 2's candidates as Segmentation found them; None = not searched yet."""
+    try:
+        return json.loads(_extra(folder, image, "_pale.json").read_text("utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def save_pale(folder: Path, image: Path, props: list | None) -> None:
+    f = _extra(folder, image, "_pale.json")
+    if props is None:
+        f.unlink(missing_ok=True)
+    else:
+        f.write_text(json.dumps(props), "utf-8")
+
+
+def is_prepared(folder: Path, image: Path, p: CellposeParams, pale: bool) -> bool:
+    """Contours, enhanced view and (if the study has the pale round) its candidates are all there."""
+    if not has_cellpose_cache(folder, image, p) or not _extra(folder, image, "_contrast.jpg").exists():
+        return False
+    if not pale or _extra(folder, image, "_pale.json").exists():
+        return True
+    from .state import Review
+    return Review.load(folder, image).proposals is not None     # searched before this cache existed

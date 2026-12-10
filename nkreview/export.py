@@ -3,9 +3,12 @@
   cells.csv         one row per cell, long format for R
   summary.csv       one row per subject × group × timepoint × cell type × marker (kept cells
                     the reviewer confirmed; cells.csv lists unconfirmed ones with confirmed = False)
+  images.csv        one row per exported image: meta + counts (confirmed / not a nucleus / unsure /
+                    open / excluded, pale and drawn among the confirmed, OD and positive share of
+                    the confirmed); an image without confirmed nuclei stays in with zeros
   settings.json     the study incl. every parameter + app version
   overlays/*.png    contours, I₀ fields and the OD per image
-  nk_export.xlsx    the two tables as sheets
+  nk_export.xlsx    the three tables as sheets
 """
 
 from __future__ import annotations
@@ -18,9 +21,10 @@ from typing import Callable
 import numpy as np
 
 from . import __version__
-from .analysis import STATUS_KEPT, ImageResult, analyze
+from .classes import class_keys, effective_schema
+from .analysis import STATUS_KEPT, ImageResult, analyze, count_image
 from .state import Review, load_image
-from .study import META_ROLES, ROLE_COLUMNS, ROLE_IMAGE_NUM, ImageInfo, Study, is_counted
+from .study import META_ROLES, ROLE_COLUMNS, ROLE_IMAGE_NUM, ImageInfo, Study, image_class, is_counted
 
 
 def overlay_png(img: np.ndarray, res: ImageResult, path: Path, field_size: int) -> None:
@@ -48,7 +52,7 @@ def overlay_png(img: np.ndarray, res: ImageResult, path: Path, field_size: int) 
     im.save(path)
 
 
-def summarize(cells: list[dict]) -> list[dict]:
+def summarize(cells: list[dict], schema: dict | None = None) -> list[dict]:
     """Per subject × group × timepoint × cell type × marker over the kept cells the
     reviewer confirmed – an unchecked cell never enters a mean."""
     groups: dict = {}
@@ -69,7 +73,12 @@ def summarize(cells: list[dict]) -> list[dict]:
             "od_median": round(float(np.median(od)), 4),
             "n_positive": sum(pos) if pos else None,
             "share_positive": round(sum(pos) / len(pos), 4) if pos else None,
+            "n_pale": sum(c.get("origin") == "pale" for c in cs),
+            "n_drawn": sum(c.get("origin") == "drawn" for c in cs),
         })
+        for k in class_keys(schema):
+            n = sum(c.get("class") == k for c in cs)
+            out[-1][f"n_{k}"], out[-1][f"share_{k}"] = n, round(n / len(cs), 4)
     return out
 
 
@@ -81,7 +90,8 @@ def export_study(study: Study, only_reviewed: bool = True, with_excluded: bool =
     base = Path(study.folders[0]) if study.folders else Path.home()
     out = base / "outputs" / f"nkreview_{_dt.datetime.now().strftime('%Y-%m-%d_%H%M%S')}"
     (out / "overlays").mkdir(parents=True, exist_ok=True)
-    cells, notes = [], []
+    cells, per_image, notes = [], [], []
+    schema = effective_schema(study.settings)
     skipped = 0
     for i, info in enumerate(images):
         if progress:
@@ -92,10 +102,16 @@ def export_study(study: Study, only_reviewed: bool = True, with_excluded: bool =
             continue
         img = load_image(info.path)
         res = analyze(info.folder, info.path, img, study.settings, rv)
+        if res.pins_changed:
+            rv.save(info.folder, info.path)
         if res.note:
             notes.append(f"{info.path.name}: {res.note}")
         rel = info.path.relative_to(info.folder).as_posix()
         meta = {ROLE_COLUMNS[r]: info.meta.get(r, "") for r in META_ROLES if r != ROLE_IMAGE_NUM}
+        if study.settings.classify_folders:
+            meta["classification"] = image_class(info, rv, study.settings)
+        per_image.append({**meta, "image_no": info.meta.get(ROLE_IMAGE_NUM, ""), "image": rel,
+                          "folder": str(info.folder), "reviewed": rv.reviewed, **count_image(res.rows, schema)})
         for r in res.rows:
             if r["status"] != STATUS_KEPT and not with_excluded:
                 continue
@@ -107,13 +123,16 @@ def export_study(study: Study, only_reviewed: bool = True, with_excluded: bool =
     if progress:
         progress(len(images), len(images), "")
     df = pd.DataFrame(cells)
-    summary = pd.DataFrame(summarize(cells))
+    summary = pd.DataFrame(summarize(cells, schema))
+    imgs = pd.DataFrame(per_image)
     df.to_csv(out / "cells.csv", index=False)
+    imgs.to_csv(out / "images.csv", index=False)
     summary.to_csv(out / "summary.csv", index=False)
     try:
         with pd.ExcelWriter(out / "nk_export.xlsx") as xw:
             df.to_excel(xw, sheet_name="cells", index=False)
             summary.to_excel(xw, sheet_name="summary", index=False)
+            imgs.to_excel(xw, sheet_name="images", index=False)
     except Exception as e:      # openpyxl missing: the CSVs are the record anyway
         notes.append(f"XLSX not written: {e}")
     info = study.to_dict()

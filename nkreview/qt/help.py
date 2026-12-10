@@ -174,7 +174,7 @@ class HelpWindow(QDialog):
         s = step(self.current, self.target)
         i = next(n for n, x in enumerate(STEPS) if x["id"] == self.current)
         extra = (" – " + TARGETS[self.target]["label"]) if self.current in ("seg", "i0", "od") else ""
-        html = [f'<p style="color:#8A5323; font-family:Menlo,monospace; font-size:11px;">STEP {i + 1} · {s["phase"].upper()}</p>',
+        html = [f'<p style="color:#8A5323; font-family:Menlo,monospace; font-size:11px;">STEP {i + 1}: {s["phase"].upper()}</p>',
                 f"<h2>{s['t']}{extra}</h2><p>{s['body']}</p>"]
         if s["params"]:
             html.append('<table cellspacing="0" cellpadding="3">')
@@ -218,9 +218,9 @@ class HelpWindow(QDialog):
         w = QWidget(); l = QHBoxLayout(w); l.setContentsMargins(8, 10, 8, 8); l.setSpacing(16)
         text = FormulaBrowser(self.status)
         steps = [
-            ("1 · Background I₀ from three fields", r"$I_0 = \frac{1}{3}(217.4 + 217.0 + 217.5) = 217.3$"),
-            ("2 · Mean grey value in the contour", r"$\bar{I} = \dfrac{1}{5515}\sum_{p \in C} G(p) = 149.0$"),
-            ("3 · Optical density", r"$\mathrm{OD} = -\log_{10}\left(\dfrac{149.0}{217.3}\right) = 0.164$"),
+            ("1. Background I₀ from three fields", r"$I_0 = \frac{1}{3}(217.4 + 217.0 + 217.5) = 217.3$"),
+            ("2. Mean grey value in the contour", r"$\bar{I} = \dfrac{1}{5515}\sum_{p \in C} G(p) = 149.0$"),
+            ("3. Optical density", r"$\mathrm{OD} = -\log_{10}\left(\dfrac{149.0}{217.3}\right) = 0.164$"),
         ]
         html = ['<p>Real values from <code>TEST A NK 5hmc 10.02.2026_002.tif</code>, cell #1 '
                 '(hybrid contour, 5515 px).</p>']

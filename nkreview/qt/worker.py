@@ -1,5 +1,6 @@
-"""Cellpose in the background: one thread works through the images chosen in
-File › Segmentation …. Results land in the .nk_cache, the window is told per image."""
+"""Segmentation in the background: one thread works through the images chosen in
+File › Segmentation …. Per image: contours, the enhanced view and round 2's pale candidates,
+all into the .nk_cache, so opening an image computes nothing. The window is told per image."""
 
 from __future__ import annotations
 
@@ -9,8 +10,9 @@ from pathlib import Path
 
 from PySide6.QtCore import QObject, QThread, Signal
 
-from ..segment import CellposeParams, cellpose_for_image, has_cellpose_cache
-from ..state import load_image
+from ..segment import (CellposeParams, cached_contrast, cached_pale, cellpose_for_image, has_cellpose_cache,
+                       image_pixel_size, is_prepared, save_contrast, save_pale)
+from ..state import Review, load_image
 
 
 class CellposeWorker(QObject):
@@ -25,6 +27,8 @@ class CellposeWorker(QObject):
         self._wake = threading.Event()
         self._queue: list[tuple[Path, Path, CellposeParams, bool]] = []
         self.stain_vectors: list | None = None
+        self.settings = None               # the study's Settings: needed for round 2's candidates
+        self.pale = False                  # the study has round 2 (pale nuclei)
         self._stop = False
         self._thread = QThread()
         self.moveToThread(self._thread)
@@ -63,6 +67,21 @@ class CellposeWorker(QObject):
         self._thread.wait(3000)
 
     # Worker thread ──────────────────────────────────────────
+    def _prepare(self, folder: Path, image: Path, params: CellposeParams, force: bool, pale: bool) -> None:
+        img = load_image(image)
+        new = force or not has_cellpose_cache(folder, image, params)
+        cp = cellpose_for_image(folder, image, img, params, force=force, stain_vectors=self.stain_vectors)
+        if cached_contrast(folder, image) is None:
+            save_contrast(folder, image, img)
+        if new:
+            save_pale(folder, image, None)            # new contours: search round 2 again
+        if pale and cached_pale(folder, image) is None and Review.load(folder, image).proposals is None:
+            from ..analysis import analyze
+            from ..review import pale as pale_mod
+            labels = analyze(folder, image, img, self.settings, Review.load(folder, image), cp).labels
+            save_pale(folder, image, pale_mod.find(img, image_pixel_size(image), labels.copy(), self.stain_vectors))
+
+
     def _run(self) -> None:
         while not self._stop:
             with self._lock:
@@ -73,13 +92,13 @@ class CellposeWorker(QObject):
                 self._wake.clear()
                 continue
             folder, image, params, force = item
-            if not force and has_cellpose_cache(folder, image, params):
+            pale = self.pale and self.settings is not None
+            if not force and is_prepared(folder, image, params, pale):
                 self.finished.emit(str(image))
                 continue
             self.started.emit(str(image))
             try:
-                cellpose_for_image(folder, image, load_image(image), params, force=force,
-                                   stain_vectors=self.stain_vectors)
+                self._prepare(folder, image, params, force, pale)
                 self.finished.emit(str(image))
             except Exception as e:  # noqa: BLE001 — one bad image must not stop the batch
                 traceback.print_exc()

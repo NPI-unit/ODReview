@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="de"><head><meta charset="utf-8"><title>ODReview – Overlays in der Werkzeugleiste (Entwurf)</title>
+<style>
+:root{--bg:#F2F4F7;--panel:#FFFFFF;--alt:#E8ECF2;--fg:#1A2233;--fg2:#5A6577;--line:#E3E7EE;--acc:#2161D9;--soft:#E4ECFB}
+.dark{--bg:#232C3B;--panel:#1F2837;--alt:#2A3447;--fg:#E8ECF2;--fg2:#98A2B3;--line:#364152;--acc:#5B9CFF;--soft:#24364F}
+*{box-sizing:border-box}body{margin:0;font:13px/1.4 -apple-system,BlinkMacSystemFont,"SF Pro Text",sans-serif;background:var(--bg);color:var(--fg)}
+.top{display:flex;align-items:center;padding:14px 20px}.top h1{font-size:15px;margin:0 auto 0 0}
+.seg{display:inline-flex;background:var(--alt);border-radius:8px;padding:2px}.seg button{border:0;background:transparent;color:var(--fg2);font:inherit;padding:5px 12px;border-radius:6px}
+.seg button.on{background:var(--panel);color:var(--fg);font-weight:600}
+.wrap{display:flex;gap:24px;padding:0 20px 20px;align-items:flex-start}
+.col{display:flex;flex-direction:column;align-items:center;gap:8px}.col p{margin:0;color:var(--fg2);font-size:12px}
+.rail{width:72px;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:6px}
+.cap{font-size:9px;letter-spacing:.08em;color:var(--fg2);text-align:center;margin:8px 0 4px}
+.b{display:flex;flex-direction:column;align-items:center;border-radius:8px;padding:6px 0;color:var(--fg2);font-size:11px;margin-bottom:3px}
+.b i{font-style:normal;font-size:16px;line-height:18px}.b small{font-size:10px}
+.b.on{background:var(--soft);color:var(--acc);font-weight:600}
+.b.new{outline:1.5px dashed var(--acc);outline-offset:-2px}
+.head{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:8px 12px;display:flex;gap:10px;align-items:center;width:420px}
+.head span{flex:1}.combo{border:1px solid var(--line);border-radius:6px;padding:3px 8px}.eye{opacity:.35;text-decoration:line-through}
+.note{max-width:420px;color:var(--fg2);font-size:12px}
+</style></head><body>
+<div class="top"><h1>Overlays in der Werkzeugleiste (Entwurf)</h1><span class="seg" id="m"><button class="on" data-m="l">Light</button><button data-m="d">Dark</button></span></div>
+<div class="wrap">
+ <div class="col"><div class="rail">
+  <div class="cap">VIEW</div>
+  <div class="b on"><i>◐</i>Contrast<small>K</small></div>
+  <div class="b on new"><i>◯</i>Outlines<small>O</small></div>
+  <div class="b on new"><i>⬚</i>I₀ fields<small>I</small></div>
+  <div class="b"><i>▥</i>Split<small>V</small></div>
+  <div class="b"><i>⛶</i>Fit<small>F</small></div>
+ </div><p>neu (gestrichelt)</p></div>
+ <div class="col" style="align-items:flex-start">
+  <div class="head"><span>…_014.tif</span><span class="combo">Grey OD ▾</span><span class="eye">👁</span></div>
+  <div class="note">Kopfzeile: das Auge-Menü fällt weg, weil beide Schalter jetzt links stehen. Blau hinterlegt = an. Ein Klick oder die Taste schaltet um, wie bisher O und I.</div>
+ </div>
+</div>
+<script>document.querySelectorAll('#m button').forEach(b=>b.onclick=()=>{document.querySelectorAll('#m button').forEach(x=>x.classList.toggle('on',x===b));document.body.classList.toggle('dark',b.dataset.m==='d')})</script>
+</body></html>

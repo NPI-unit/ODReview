@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from ..i18n import tr
+
 import copy
 import os
 from collections import Counter
@@ -18,18 +20,21 @@ from PySide6.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 
-from ..segment import METHOD_CELLPOSE, METHOD_HYBRID, METHOD_THRESHOLD, MODEL_INSTANSEG
+from ..segment import METHOD_CELLPOSE, METHOD_HYBRID, METHOD_THRESHOLD, MODEL_FT, MODEL_INSTANSEG, ft_available
 from .cellpanel import Fold
+from .style import T
+from ..od import FOXP3_PRESET, STAIN_PRESETS
 from ..state import (
-    GRAY_MEAN, GRAY_WEIGHTED, I0_ABSOLUTE, I0_LOCAL, I0_PER_CELL, I0_PER_IMAGE, I0_RELATIVE, IMG_EXTS, Settings,
+    GRAY_MEAN, GRAY_WEIGHTED, I0_ABSOLUTE, I0_LOCAL, I0_PER_CELL, I0_PER_IMAGE, I0_RELATIVE, IMG_EXTS, OD_DAB,
+    OD_GREY, Settings,
     list_images,
 )
 from ..study import (
     CANDIDATE_DELIMS, ROLE_CELLTYPE, ROLE_DATE, ROLE_GROUP, ROLE_IGNORE, ROLE_IMAGE_NUM, ROLE_LABELS,
     ROLE_MARKER, ROLE_PROBAND, ROLE_TIMEPOINT,
     MAG_LABELS, MAGNIFICATIONS, ROLES, objective_rule, TARGET_CELL, TARGET_LABELS, TARGET_NUCLEUS, Study, Template,
-    detect_delimiters,
-    guess_roles, list_studies, list_templates, parse_name, progress, proband_progress,
+    detect_delimiters, folder_class,
+    guess_roles, list_studies, list_templates, load_progress, parse_name,
     template_file_for, tokenize,
 )
 
@@ -39,15 +44,23 @@ ROLE_COLORS = {ROLE_PROBAND: "#2F6FD0", ROLE_TIMEPOINT: "#C7700E", ROLE_MARKER: 
                ROLE_DATE: "#6B7A8F", ROLE_IGNORE: "#A0A0A0"}
 METHOD_LABELS = {METHOD_HYBRID: "Hybrid (Cellpose + OD edge)", METHOD_CELLPOSE: "Model contour only",
                  METHOD_THRESHOLD: "OD threshold only"}
-MODEL_LABELS = {"cpsam": "Cellpose-SAM (cells)", MODEL_INSTANSEG: "InstanSeg (nuclei)"}
+MODEL_LABELS = {"cpsam": "Cellpose-SAM (cells)", MODEL_INSTANSEG: "InstanSeg (nuclei)",
+                MODEL_FT: "Trained on C2C12 Ki67 (nuclei)"}
+# Reference test set, 16 images the model never saw (research R1c, R1i): found, pale found, wrong proposals
+NUCLEUS_MODELS = ((MODEL_FT, "Trained on C2C12 Ki67",
+                   "Cellpose 3 nuclei, retrained on 14 confirmed images (20×). Finds pale nuclei far more often.",
+                   (205, 30, 79)),
+                  (MODEL_INSTANSEG, "InstanSeg (general)",
+                   "Not trained for this stain. For other cell lines or stains.", (154, 2, 112)))
+REF_NUCLEI, REF_PALE = 248, 40
 MAG_CUSTOM = ""
 TREE_MAX_FILES = 300            # per folder in the folder tree; the rest is summarised
 
 
 def segmentation_text(s: Settings) -> str:
     """'InstanSeg (nuclei), high magnification' / 'Cellpose-SAM (cells) on the DAB map'."""
-    if s.cellpose.model == MODEL_INSTANSEG:
-        return f"{MODEL_LABELS[MODEL_INSTANSEG]}, {MAG_LABELS.get(magnification_of(s), f'{s.cellpose.pixel_size:g} µm/px')}"
+    if s.cellpose.model in (MODEL_INSTANSEG, MODEL_FT):
+        return f"{MODEL_LABELS[s.cellpose.model]}, {MAG_LABELS.get(magnification_of(s), f'{s.cellpose.pixel_size:g} µm/px')}"
     return f"{MODEL_LABELS.get(s.cellpose.model, s.cellpose.model)} on {'the DAB map' if s.cellpose.input == 'dab' else 'RGB'}"
 
 
@@ -111,7 +124,7 @@ def _fill_tree(parent: QTreeWidgetItem, folder: Path) -> int:
     except OSError as e:
         it = QTreeWidgetItem([f"cannot read: {e.strerror}", ""]); parent.addChild(it)
         return 0
-    grey = QColor("#8A8F99")
+    grey = QColor(T()["fg_muted"])
     n_img, files_shown, others = 0, 0, 0
     for e in entries:
         if e.name.startswith(".") and not e.is_dir():
@@ -149,78 +162,33 @@ def _fill_tree(parent: QTreeWidgetItem, folder: Path) -> int:
 # Overview
 # ─────────────────────────────────────────────
 class _StudyCard(QFrame):
-    """One study: name, target and markers, folders, progress per subject,
-    the measurement in one line. Click selects, double-click opens."""
+    """One study: name, how far the review is, folder. Reads no image: the progress is what the
+    main window remembered when the study was last open. Click selects, double-click opens."""
 
     def __init__(self, picker: "StudyPicker", st: Study, is_last: bool):
         super().__init__(objectName="studyCard")
         self.picker, self.study = picker, st
         self.setCursor(Qt.PointingHandCursor)
-        self.setMinimumHeight(200)
-        v = QVBoxLayout(self); v.setContentsMargins(18, 16, 18, 14); v.setSpacing(6)
+        v = QVBoxLayout(self); v.setContentsMargins(18, 14, 18, 14); v.setSpacing(6)
         top = QHBoxLayout()
         name = QLabel(st.name); name.setStyleSheet("font-size: 17px; font-weight: 600;"); name.setWordWrap(True)
         top.addWidget(name, 1)
         if is_last:
-            tag = QLabel("last opened"); tag.setStyleSheet("color: #2161D9; font-size: 11px;")
-            top.addWidget(tag, 0, Qt.AlignTop)
+            top.addWidget(QLabel(tr("last opened"), objectName="lastOpened"), 0, Qt.AlignTop)
         v.addLayout(top)
-        self.kind = QLabel(TARGET_LABELS.get(st.target, st.target)); self.kind.setObjectName("caption")
-        v.addWidget(self.kind)
-        self.folder = QLabel(""); self.folder.setWordWrap(True); self.folder.setObjectName("caption")
-        v.addWidget(self.folder)
-        self.big = QLabel(""); v.addWidget(self.big)
-        self.bar = QProgressBar(); self.bar.setTextVisible(False); self.bar.setRange(0, 0); v.addWidget(self.bar)
-        self.rest = QLabel("counting …"); self.rest.setObjectName("caption"); self.rest.setWordWrap(True)
-        v.addWidget(self.rest)
-        self.dots = QLabel(""); self.dots.setTextFormat(Qt.RichText); self.dots.setWordWrap(True)
-        v.addWidget(self.dots)
-        v.addStretch(1)
-        s = st.settings
-        meas = QLabel(f"Grey OD · I₀ {i0_rule(s)} · {segmentation_text(s)}")
-        meas.setObjectName("caption"); meas.setWordWrap(True)
-        v.addWidget(meas)
-        self.counted = False
-
-    def count(self) -> None:
-        """Read the review state of every image (fast; done after the window shows)."""
-        st = self.study
-        missing = [f for f in st.folders if not Path(f).is_dir()]
-        imgs = st.images()
-        markers = st.markers(imgs)
-        self.kind.setText(f"{TARGET_LABELS.get(st.target, st.target)} · {', '.join(markers) or 'no marker'}")
-        if not st.folders:
-            self.folder.setText("no folder")
-        elif missing:
-            self.folder.setText(f"⚠ folder not found: {missing[0]}")
-            self.folder.setStyleSheet("color: #975E0C;")
+        prog = load_progress(st.file)
+        bar = QProgressBar(objectName="runBar"); bar.setTextVisible(False); bar.setFixedHeight(8)
+        bar.setRange(0, max(1, prog[1] if prog else 1)); bar.setValue(prog[0] if prog else 0)
+        v.addWidget(bar)
+        v.addWidget(QLabel(tr("{a} of {b} images reviewed", a=prog[0], b=prog[1]) if prog else tr("not opened yet"),
+                           objectName="caption"))
+        if st.folders:
+            more = tr(" + {n} more", n=len(st.folders) - 1) if len(st.folders) > 1 else ""
+            folder = QLabel(f"📂 {Path(st.folders[0]).name}{more}", objectName="caption")
+            folder.setToolTip("\n".join(st.folders))
         else:
-            first = Path(st.folders[0])
-            more = f" + {len(st.folders) - 1} more" if len(st.folders) > 1 else ""
-            self.folder.setText(f"{first.name}{more} · {len(imgs)} images")
-            self.folder.setToolTip("\n".join(st.folders))
-        prog = progress(imgs)
-        per: dict = {}
-        for (subj, _tp, _mk), (done, n) in prog.items():
-            a = per.setdefault(subj, [0, 0]); a[0] += done; a[1] += n
-        n_sub = len(per)
-        sub_done = sum(1 for d, n in per.values() if d == n)
-        img_done = sum(d for d, _ in per.values())
-        self.big.setText(f'<span style="font-size:22px; font-weight:700; color:#1B7A4D;">{sub_done}</span>'
-                         f'&nbsp;<span style="color:#5B6476;">/ {n_sub} subjects done</span>')
-        self.bar.setRange(0, max(1, len(imgs))); self.bar.setValue(img_done)
-        wip = sum(1 for d, n in per.values() if 0 < d < n)
-        self.rest.setText(f"{img_done} of {len(imgs)} images reviewed · {wip} subject(s) in progress, "
-                          f"{n_sub - sub_done - wip} open")
-        chips = []
-        for subj in sorted(per)[:14]:
-            d, n = per[subj]
-            col, bg = (("#FFFFFF", "#1B7A4D") if d == n else ("#975E0C", "#F4E8D2") if d else ("#5B6476", "#EEF0F4"))
-            chips.append(f'<span style="background:{bg}; color:{col};">&nbsp;{subj}&nbsp;</span>')
-        if len(per) > 14:
-            chips.append(f'<span style="color:#5B6476;">+{len(per) - 14}</span>')
-        self.dots.setText(" ".join(chips))
-        self.counted = True
+            folder = QLabel(tr("no folder"), objectName="caption")
+        v.addWidget(folder)
 
     def set_selected(self, on: bool) -> None:
         self.setProperty("selected", on)
@@ -312,20 +280,6 @@ class StudyPicker(QDialog):
         if target is not None:
             self.select(target)
         self._update_buttons()
-        from PySide6.QtCore import QTimer
-        QTimer.singleShot(0, self._count_next)       # counts after the window is up
-
-    def _count_next(self) -> None:
-        card = next((c for c in self.cards if not c.counted), None)
-        if card is None:
-            return
-        try:
-            card.count()
-        except Exception:  # noqa: BLE001 — an unreadable folder must not break the list
-            card.counted = True
-            card.rest.setText("could not be counted")
-        from PySide6.QtCore import QTimer
-        QTimer.singleShot(0, self._count_next)
 
     def select(self, card: _StudyCard) -> None:
         if self._selected is not None:
@@ -469,7 +423,7 @@ class StudyForm:
     def _target_box(self) -> QWidget:
         w = QWidget(); l = QVBoxLayout(w); l.setContentsMargins(0, 0, 0, 0); l.setSpacing(4)
         self.r_cell = QRadioButton("Whole cell (e.g. NK) – Cellpose-SAM on the colour image")
-        self.r_nuc = QRadioButton("Nucleus (e.g. C2C12 Ki67) – InstanSeg finds pale and dark nuclei, debris flag on")
+        self.r_nuc = QRadioButton("Nucleus (e.g. C2C12 Ki67) – pale and dark nuclei, debris flag on")
         g = QButtonGroup(w); g.addButton(self.r_cell); g.addButton(self.r_nuc)
         (self.r_nuc if self.study.target == TARGET_NUCLEUS else self.r_cell).setChecked(True)
         self.r_nuc.toggled.connect(lambda _: self._target_toggled())
@@ -478,6 +432,49 @@ class StudyForm:
 
     def _target_toggled(self) -> None:
         self._form_changed()
+
+    def _nucleus_model_box(self) -> QFrame:
+        """Nucleus model as two choices with the measured reference numbers (mockup nuclei-model.html)."""
+        c = QFrame(objectName="settingsCard"); cl = QVBoxLayout(c); cl.setContentsMargins(16, 14, 16, 14); cl.setSpacing(12)
+        cl.addWidget(QLabel(f"<b>{tr('Nucleus model')}</b>"))
+        self.nuc_radio: dict[str, QRadioButton] = {}
+        g = QButtonGroup(c)
+        have_ft = ft_available()
+        for key, name, sub, (found, pale, false) in NUCLEUS_MODELS:
+            r = QRadioButton(tr(name) + (f"  ({tr('recommended')})" if key == MODEL_FT else ""))
+            r.setEnabled(key != MODEL_FT or have_ft)
+            g.addButton(r); self.nuc_radio[key] = r
+            r.toggled.connect(lambda on, k=key: on and self.m_model.setCurrentIndex(self.m_model.findData(k)))
+            cl.addWidget(r)
+            box = QWidget(); bl = QVBoxLayout(box); bl.setContentsMargins(26, 0, 0, 0); bl.setSpacing(4)
+            note = sub if key != MODEL_FT or have_ft else "Model file or Cellpose 3 missing on this computer."
+            bl.addWidget(QLabel(tr(note), objectName="caption", wordWrap=True))
+            grid = QGridLayout(); grid.setHorizontalSpacing(10); grid.setVerticalSpacing(3)
+            for row, (label, val, top, kind, text) in enumerate((
+                    ("All nuclei", found, REF_NUCLEI, "all", tr("{a} of {b}", a=found, b=REF_NUCLEI)),
+                    ("Pale nuclei", pale, REF_PALE, "pale", tr("{a} of {b}", a=pale, b=REF_PALE)),
+                    ("Wrong proposals", false, REF_NUCLEI, "false", str(false)))):
+                bar = QProgressBar(objectName="modelBar"); bar.setProperty("kind", kind)
+                bar.setRange(0, top); bar.setValue(val); bar.setTextVisible(False); bar.setFixedSize(220, 8)
+                grid.addWidget(QLabel(tr(label), objectName="caption"), row, 0)
+                grid.addWidget(bar, row, 1); grid.addWidget(QLabel(text, objectName="caption"), row, 2)
+            grid.setColumnStretch(3, 1); bl.addLayout(grid)
+            cl.addWidget(box)
+        cl.addWidget(QLabel(tr("Reference test set: 16 images the model never saw."), objectName="caption",
+                            wordWrap=True))
+        self.ft_hint = QLabel(tr("Trained for 20× C2C12 Ki67 brightfield. On other stains or magnifications "
+                                 "check a few images first."), objectName="caption", wordWrap=True)
+        cl.addWidget(self.ft_hint)
+        return c
+
+    def _sync_nucleus_model(self) -> None:
+        if not hasattr(self, "nuc_card") or not hasattr(self, "m_model"):
+            return
+        self.nuc_card.setVisible(self.r_nuc.isChecked())
+        model = self.m_model.currentData()
+        for k, r in self.nuc_radio.items():
+            r.blockSignals(True); r.setChecked(k == model); r.blockSignals(False)
+        self.ft_hint.setVisible(model == MODEL_FT)
 
     def _refresh_tree(self) -> None:
         """Show every added folder as a tree: sub-folders, images, other files."""
@@ -625,7 +622,7 @@ class StudyForm:
             for c, v in enumerate([name] + [m[k] if ok else "—" for k in shown]):
                 self.preview.setItem(r, c, QTableWidgetItem(v))
             mark = QTableWidgetItem("✓" if ok else "⚠ not assigned")
-            mark.setForeground(QColor("#1B7A4D" if ok else "#975E0C"))
+            mark.setForeground(QColor(T()["state_finished" if ok else "accent_warn"]))
             self.preview.setItem(r, len(shown) + 1, mark)
         self.sample_count.setText(f"{len(rows)} of {len(self._names)}")
         self.fix_btn.hide(); self._fix = None
@@ -646,7 +643,7 @@ class StudyForm:
                 if d is not None and gains[d] > 0:
                     self._fix = d
                     self.fix_btn.setText(f"Add delimiter „{DELIM_LABELS[d]}“"); self.fix_btn.show()
-            text, warn = ("⚠ " if bad else "✓ ") + " · ".join(parts), bool(bad)
+            text, warn = ("⚠ " if bad else "✓ ") + ", ".join(parts), bool(bad)
         self.read_line.setText(text)
         self.read_line.setStyleSheet(f"color: {'#975E0C' if warn else '#1B7A4D'};")
         self._fill_groups()
@@ -662,6 +659,18 @@ class StudyForm:
     def _build_measure_widgets(self) -> None:
         self.m_gray = QComboBox(); self.m_gray.addItem("(R+G+B)/3 – ImageJ default", GRAY_MEAN)
         self.m_gray.addItem("weighted 0.299/0.587/0.114", GRAY_WEIGHTED)
+        self.m_stain = QComboBox()
+        for name in STAIN_PRESETS:
+            self.m_stain.addItem(name, name)
+        self.m_mainod = QComboBox()
+        self.m_mainod.addItem("Grey value – as the Fiji macro", OD_GREY)
+        self.m_mainod.addItem("DAB only – after colour unmixing", OD_DAB)
+        self.m_stain_hint = QLabel("", objectName="caption"); self.m_stain_hint.setWordWrap(True)
+        self.m_stain_warn = QLabel("Grey value counts FoxP3 as signal. Use DAB only for images stained with FoxP3.",
+                                   objectName="banner")
+        self.m_stain_warn.setWordWrap(True)
+        for w in (self.m_stain, self.m_mainod):
+            w.currentIndexChanged.connect(lambda _: self._stain_mode())
         self.m_scope = QComboBox()
         self.m_scope.addItem("per cell – fields next to each cell", I0_PER_CELL)
         self.m_scope.addItem("per image – one set of fields for all cells", I0_PER_IMAGE)
@@ -712,7 +721,8 @@ class StudyForm:
         self.m_mag.activated.connect(lambda _: self._mag_chosen())
         for w in (self.m_minarea, self.m_maxarea, self.m_px):
             w.valueChanged.connect(lambda _: self._sync_mag())
-        for w in (self.m_gray, self.m_check, self.m_method, self.m_input, self.m_model, self.m_scope):
+        for w in (self.m_gray, self.m_check, self.m_method, self.m_input, self.m_model, self.m_scope,
+                  self.m_stain, self.m_mainod):
             w.currentIndexChanged.connect(lambda _: self._form_changed())
         for w in (self.m_fields, self.m_fsize, self.m_rin, self.m_rout, self.m_rel, self.m_imin, self.m_imax,
                   self.m_thr, self.m_debris, self.m_minarea, self.m_maxarea, self.m_px, self.m_pos, self.m_high,
@@ -731,13 +741,15 @@ class StudyForm:
         return w
 
     def _form_grey_i0(self) -> QWidget:
-        w = self._form(["Grey value", ("RGB → grey:", self.m_gray), "Background I₀",
+        w = self._form(["Stains", ("Stain profile:", self.m_stain), ("Main OD:", self.m_mainod),
+                           ("", self.m_stain_hint), ("", self.m_stain_warn),
+                           "Grey value", ("RGB → grey:", self.m_gray), "Background I₀",
                            ("I₀ from:", self.m_scope), ("", self.m_scope_hint),
                            ("Fields:", self.m_fields), ("Field size:", self.m_fsize),
                            ("Distance from contour:", self.m_rin), ("… up to:", self.m_rout),
                            ("I₀ check:", self.m_check), ("Allowed deviation:", self.m_rel),
                            ("I₀ valid from:", self.m_imin), ("… to:", self.m_imax)])
-        self._scope_mode()
+        self._scope_mode(); self._stain_mode()
         return w
 
     def _form_contour(self) -> QWidget:
@@ -754,10 +766,13 @@ class StudyForm:
 
     def _model_mode(self) -> None:
         """Magnification and pixel size belong to InstanSeg; input and the advanced fields to Cellpose."""
-        inst = self.m_model.currentData() == MODEL_INSTANSEG
-        self.m_mag.setEnabled(inst); self.m_px.setEnabled(inst); self.m_input.setEnabled(not inst)
+        model = self.m_model.currentData()
+        nuc_model = model in (MODEL_INSTANSEG, MODEL_FT)      # the fine-tuned model brings its own input
+        self.m_mag.setEnabled(nuc_model); self.m_px.setEnabled(model == MODEL_INSTANSEG)
+        self.m_input.setEnabled(not nuc_model)
         if hasattr(self, "cp_box"):
-            self.cp_box.setEnabled(not inst)
+            self.cp_box.setEnabled(not nuc_model)
+        self._sync_nucleus_model()
 
     def _mag_chosen(self) -> None:
         if self.m_mag.currentData() == MAG_CUSTOM:
@@ -798,6 +813,21 @@ class StudyForm:
             if isinstance(form, QFormLayout):
                 form.setRowVisible(w, show)
 
+    def _stain_mode(self) -> None:
+        fox, dab = self.m_stain.currentData() == FOXP3_PRESET, self.m_mainod.currentData() == OD_DAB
+        vec = lambda r: " / ".join(f"{x:.2f}" for x in r)
+        v = STAIN_PRESETS[self.m_stain.currentData()]
+        text = (f"FoxP3 {vec(v[0])}, DAB {vec(v[1])} (R / G / B), measured on this lab's images; "
+                "FoxP3 is an estimate, no single-stain control. " if fox else "")
+        text += ("OD of the DAB share, mean of the pixel ODs, against the median of a ring around the cell. "
+                 "Not the Fiji macro value; the I₀ fields below only feed the grey value column."
+                 if dab else "OD of the mean grey value, as in the Fiji macro. Counts every stain.")
+        self.m_stain_hint.setText(text)
+        w = self.m_stain_warn
+        if w.parentWidget():                # before the page is built, showing it would open a window
+            form = w.parentWidget().layout()
+            form.setRowVisible(w, fox and not dab) if isinstance(form, QFormLayout) else w.setVisible(fox and not dab)
+
     def _check_mode(self) -> None:
         mode = self.m_check.currentData()
         self.m_rel.setEnabled(mode != I0_ABSOLUTE)
@@ -805,6 +835,9 @@ class StudyForm:
 
     def _fill_measure(self, s: Settings) -> None:
         self.m_gray.setCurrentIndex(0 if s.gray_mode == GRAY_MEAN else 1)
+        self.m_stain.setCurrentIndex(max(0, self.m_stain.findData(s.stain_preset)))
+        self.m_mainod.setCurrentIndex(max(0, self.m_mainod.findData(s.main_od)))
+        self._stain_mode()
         self.m_scope.setCurrentIndex(max(0, self.m_scope.findData(s.i0_scope)))
         self.m_fields.setValue(s.i0_fields); self.m_fsize.setValue(s.i0_field_size)
         self.m_rin.setValue(s.i0_ring_inner); self.m_rout.setValue(s.i0_ring_outer)
@@ -855,6 +888,10 @@ class StudyForm:
         st.delimiters, st.roles = self._delims(), self._roles()
         s = st.settings
         s.gray_mode = self.m_gray.currentData()
+        s.main_od = self.m_mainod.currentData()
+        if self.m_stain.currentData() != s.stain_preset:     # leaves hand-set vectors of a preset alone
+            s.stain_preset = self.m_stain.currentData()
+            s.stain_vectors = [list(r) for r in STAIN_PRESETS[s.stain_preset]]
         s.i0_scope = self.m_scope.currentData()
         s.i0_fields, s.i0_field_size = self.m_fields.value(), self.m_fsize.value()
         s.i0_ring_inner, s.i0_ring_outer = self.m_rin.value(), self.m_rout.value()
@@ -872,7 +909,11 @@ class StudyForm:
         s.min_cell_area, s.pos_threshold = self.m_minarea.value(), round(self.m_pos.value(), 4)
         s.od_high = round(self.m_high.value(), 3)
         if hasattr(self, "lv_list"):
-            st.level_order = [self.lv_list.item(i).data(Qt.UserRole) for i in range(self.lv_list.count())]
+            items = [self.lv_list.item(i) for i in range(self.lv_list.count())]
+            st.level_order = [it.data(Qt.UserRole) for it in items]
+            st.hidden_levels = [it.data(Qt.UserRole) for it in items if it.checkState() != Qt.Checked]
+        if hasattr(self, "m_classify"):
+            s.classify_folders = self.m_classify.isChecked()
         for obj, w in getattr(self, "_obj_w", {}).items():
             rule = {"count": w["count"].isChecked(), "segment": w["segment"].isChecked()}
             for k in ("min_d", "max_d"):                      # 0 = off: not stored, as an untouched tile
@@ -947,7 +988,7 @@ class StudyWizard(StudyForm, QDialog):
             return
         t.apply_to(self.study)
         (self.r_nuc if t.target == TARGET_NUCLEUS else self.r_cell).setChecked(True)
-        self.t_desc.setText(f"{TARGET_LABELS.get(t.target, t.target)} · file-name scheme and measurement "
+        self.t_desc.setText(f"{TARGET_LABELS.get(t.target, t.target)}, file-name scheme and measurement "
                             f"settings are taken over. {t.description}")
 
     def _page_measure(self) -> QWidget:
@@ -987,9 +1028,12 @@ class StudyWizard(StudyForm, QDialog):
         imgs = st.images()
         self.summary.setText(
             f"<h3>{st.name}</h3>"
-            f"<p>{len(st.folders)} folder(s) · {len(imgs)} images · {len({i.proband for i in imgs})} subjects · "
+            f"<p>{len(st.folders)} folder(s), {len(imgs)} images, {len({i.proband for i in imgs})} subjects, "
             f"markers: {', '.join(st.markers(imgs)) or '–'}</p>"
-            f"<p>Measured: <b>{TARGET_LABELS[st.target]}</b>, OD = −log₁₀(Ī / I₀) from the grey value.<br>"
+            f"<p>Measured: <b>{TARGET_LABELS[st.target]}</b>, "
+            + (f"OD of the DAB share ({s.stain_preset}), I₀ from a ring around the cell.<br>" if s.main_od == OD_DAB
+               else "OD = −log₁₀(Ī / I₀) from the grey value.<br>") +
+            ""
             + (f"I₀: {s.i0_fields} fields of {s.i0_field_size}×{s.i0_field_size} px per image, in its free background, "
                f"{i0_rule(s)}.<br>" if s.i0_scope == I0_PER_IMAGE else
                f"I₀: {s.i0_fields} fields of {s.i0_field_size}×{s.i0_field_size} px, {s.i0_ring_inner}–{s.i0_ring_outer} px "
@@ -1032,15 +1076,25 @@ class StudyWizard(StudyForm, QDialog):
 # ─────────────────────────────────────────────
 # Settings window (layout as in ErysReview)
 # ─────────────────────────────────────────────
+# What stays a setting (FR-019a). The rest is processing and moves into the steps of
+# File → Study Setup…; until those steps exist (T054) the pages stay, marked with their step.
 SETTINGS_PAGES = [
-    ("images", "Images & names", "Name, image folders, how file names are read and the group of each subject."),
-    ("seg", "Segmentation", "How nuclei or cells are found in the image."),
-    ("i0", "Background I₀", "The brightness next to each cell that its OD is measured against."),
-    ("analysis", "Analysis", "Cut-offs used in the tables."),
-    ("display", "Display", "How contours look in the image. For every study, saved right away; no value changes."),
+    ("general", "General", "Name, language, groups and classification of this study."),
+    ("sidebar", "Sidebar and Labels", "How images are grouped in the main window, per study."),
     ("templates", "Templates", "Save this study's scheme and settings for the next experiment."),
+    ("display", "Appearance", "How contours look in the image. For every study, saved right away; no value changes."),
+    ("images", "Images and Names", "Image folders and how file names are read."),
+    ("seg", "Segmentation", "How nuclei or cells are found in the image."),
+    ("i0", "Stains and Background I₀", "Which stain the OD counts, and the brightness it is measured against."),
+    ("analysis", "Analysis", "Cut-offs used in the tables."),
 ]
-CHANGES_RESULTS = {"seg", "i0", "analysis"}       # marked ⚠ in the navigation
+CHANGES_RESULTS = {"seg", "i0", "analysis"}       # marked in the navigation
+NAV_SECTIONS = {"general": "Study", "display": "App"}   # header above these pages
+# Pages that live in the Study setup editor's inspector, per step type. The dialog still builds them
+# (its save code reads their widgets) but shows no navigation entry for them.
+MOVES_TO = {"images": "Images", "seg": "Objective and Detect nuclei", "i0": "I₀ fields and Measure OD",
+            "analysis": "Measure OD and Export"}
+STEP_PAGE = {"import": "images", "objective": "seg", "i0": "i0", "measure": "analysis"}
 
 
 class _Tile(QFrame):
@@ -1066,8 +1120,9 @@ class StudySettings(StudyForm, QDialog):
     """The study's settings: navigation on the left, one page per topic, and a
     footer with the number of unsaved changes, Discard and Save."""
 
-    def __init__(self, parent, study: Study, start_page: str = "home"):
+    def __init__(self, parent, study: Study, start_page: str = "general", embedded: bool = False):
         QDialog.__init__(self, parent)
+        self.embedded = embedded           # pages sit in the editor's inspector: no title, no note
         self.orig = copy.deepcopy(study)
         self.study = copy.deepcopy(study)
         self.saved: Study | None = None
@@ -1077,23 +1132,22 @@ class StudySettings(StudyForm, QDialog):
         self.setWindowTitle("Settings")
         fit_to_screen(self, 1060, 720)
         root = QHBoxLayout(self); root.setContentsMargins(0, 0, 0, 0); root.setSpacing(0)
+        root.addWidget(self._build_nav())
         right = QWidget(); rv = QVBoxLayout(right); rv.setContentsMargins(0, 0, 0, 0); rv.setSpacing(0)
         self.stack = QStackedWidget(); rv.addWidget(self.stack, 1)
         rv.addWidget(self._build_footer())
         root.addWidget(right, 1)
         self._build_measure_widgets()
-        self._pages: dict[str, int] = {"home": self.stack.addWidget(_scroll(self._build_home()))}
-        builders = {"images": self._page_images, "seg": self._page_seg, "i0": self._page_i0,
+        self._pages: dict[str, int] = {}
+        builders = {"general": self._page_general, "images": self._page_images, "sidebar": self._page_sidebar, "seg": self._page_seg, "i0": self._page_i0,
                     "analysis": self._page_analysis, "templates": self._page_templates,
                     "display": self._page_display}
         for key, title, sub in SETTINGS_PAGES:
-            page = QWidget(); v = QVBoxLayout(page); v.setContentsMargins(28, 22, 28, 22); v.setSpacing(12)
-            head = QHBoxLayout()
-            back = QPushButton("← All settings", objectName="linkButton"); back.setCursor(Qt.PointingHandCursor)
-            back.clicked.connect(lambda: self.show_page("home"))
-            t = QLabel(title); t.setStyleSheet("font-size: 21px; font-weight: 700;")
-            head.addWidget(back); head.addSpacing(8); head.addWidget(t); head.addStretch(1)
-            v.addLayout(head)
+            page = QWidget(); v = QVBoxLayout(page)
+            v.setContentsMargins(*((0, 8, 0, 8) if embedded else (28, 22, 28, 22))); v.setSpacing(12)
+            if not embedded:
+                t = QLabel(tr(title)); t.setStyleSheet("font-size: 21px; font-weight: 700;")
+                v.addWidget(t); v.addWidget(QLabel(tr(sub), objectName="caption", wordWrap=True))
             builders[key](v)
             v.addStretch(1)
             self._pages[key] = self.stack.addWidget(_scroll(page))
@@ -1107,35 +1161,33 @@ class StudySettings(StudyForm, QDialog):
             self._show_preview(next(iter(self._obj_w)))
 
     # ── frame ────────────────────────────────────────────
-    def _build_home(self) -> QWidget:
-        """One tile per settings page; a click opens it."""
-        w = QWidget(); v = QVBoxLayout(w); v.setContentsMargins(36, 28, 36, 28); v.setSpacing(18)
-        head = QHBoxLayout()
-        t = QLabel("Settings"); t.setStyleSheet("font-size: 26px; font-weight: 700;")
-        self.study_btn = QPushButton(f"●  {self.orig.name}   ▾", objectName="studySwitch")
+    def _build_nav(self) -> QWidget:
+        """Left: the study, then one entry per page under its section, as in macOS System Settings."""
+        nav = QFrame(objectName="settingsNav"); nav.setFixedWidth(230)
+        v = QVBoxLayout(nav); v.setContentsMargins(10, 14, 10, 14); v.setSpacing(2)
+        self.study_btn = QPushButton(f"{self.orig.name}   ▾", objectName="studySwitch")
         self.study_btn.setToolTip("Switch study"); self.study_btn.clicked.connect(self._switch_study)
-        head.addWidget(t); head.addStretch(1); head.addWidget(self.study_btn)
-        v.addLayout(head)
-        grid = QGridLayout(); grid.setSpacing(14)
-        self._tile_sub: dict[str, QLabel] = {}
-        for n, (key, title, _) in enumerate(SETTINGS_PAGES):
-            b = _Tile(lambda k=key: self.show_page(k)); b.setMinimumHeight(118)
-            b.setAccessibleName(title)
-            bl = QVBoxLayout(b); bl.setContentsMargins(18, 14, 18, 14); bl.setSpacing(6)
-            tt = QLabel(title + ("   ⚠" if key in CHANGES_RESULTS else ""), objectName="tileTitle")
-            sub = QLabel("", objectName="tileSub"); sub.setWordWrap(True)
-            more = QLabel("Open →", objectName="tileSub")
-            bl.addWidget(tt); bl.addWidget(sub); bl.addStretch(1); bl.addWidget(more)
-            self._tile_sub[key] = sub
-            grid.addWidget(b, n // 3, n % 3)
-        v.addLayout(grid)
-        v.addWidget(QLabel(f"⚠ changes the results · saved in {self.orig.path.name}", objectName="caption"))
+        v.addWidget(self.study_btn)
+        self._nav = QButtonGroup(self); self._nav_btn: dict[str, QPushButton] = {}
+        for key, title, _ in SETTINGS_PAGES:
+            if key in MOVES_TO:
+                continue
+            if key in NAV_SECTIONS:
+                h = QLabel(tr(NAV_SECTIONS[key]), objectName="caption"); h.setContentsMargins(8, 12, 0, 2); v.addWidget(h)
+            b = QPushButton(tr(title), objectName="navItem"); b.setCheckable(True)
+            if key in CHANGES_RESULTS:
+                b.setToolTip("Changes the results")
+            b.clicked.connect(lambda _=False, k=key: self.show_page(k))
+            self._nav.addButton(b); v.addWidget(b); self._nav_btn[key] = b
         v.addStretch(1)
-        return w
+        v.addWidget(QLabel(f"Saved in {self.orig.path.name}", objectName="caption", wordWrap=True))
+        return nav
 
     def show_page(self, key: str) -> None:
-        if key in self._pages:
-            self.stack.setCurrentIndex(self._pages[key])
+        key = key if key in self._nav_btn else "general"
+        self.stack.setCurrentIndex(self._pages[key])
+        self._nav_btn[key].setChecked(True)
+        self.setWindowTitle(tr(dict((k, t) for k, t, _ in SETTINGS_PAGES)[key]))     # macOS: title follows the pane
 
     def _build_footer(self) -> QWidget:
         f = QFrame(objectName="settingsFooter")
@@ -1158,9 +1210,21 @@ class StudySettings(StudyForm, QDialog):
             cl.addWidget(w)
         v.addWidget(c)
 
+    def _page_general(self, v: QVBoxLayout) -> None:
+        from ..i18n import LANGUAGES, language, set_language
+        name = QWidget(); f = QFormLayout(name); f.setContentsMargins(0, 0, 0, 0)
+        f.addRow(tr("Study name:"), self._name_edit())
+        lang = QComboBox()
+        for code, text in LANGUAGES.items():
+            lang.addItem(text, code)
+        lang.setCurrentIndex(list(LANGUAGES).index(language()))
+        lang.currentIndexChanged.connect(lambda i: set_language(lang.itemData(i)))
+        f.addRow(tr("Language:"), lang)
+        self._card(v, name, QLabel(tr("The language is for the whole app and saved right away. Windows opened "
+                                      "afterwards use it."), objectName="tileSub", wordWrap=True))
+        self._page_groups(v)
+
     def _page_images(self, v: QVBoxLayout) -> None:
-        name = QWidget(); f = QFormLayout(name); f.setContentsMargins(0, 0, 0, 0); f.addRow("Study name:", self._name_edit())
-        self._card(v, name)
         self._card(v, self._folder_rows_box())
         self._card(v, self._names_box())
         self.notread_title = QLabel("", objectName="tileTitle")
@@ -1168,10 +1232,23 @@ class StudySettings(StudyForm, QDialog):
         self.notread_card = QFrame(objectName="settingsCard"); nl = QVBoxLayout(self.notread_card)
         nl.setContentsMargins(16, 14, 16, 14); nl.addWidget(self.notread_title); nl.addWidget(self.notread_list)
         v.addWidget(self.notread_card)
+
+    def _page_groups(self, v: QVBoxLayout) -> None:
         groups = self._groups_box()
         self.g_table.setShowGrid(False); self.g_table.setMinimumHeight(0); self.g_table.setMaximumHeight(220)
         self.g_fold = Fold("Condition per subject", groups)
         self._card(v, self.g_fold)
+        self.m_classify = QCheckBox("Read Yes, Maybe and No folders")
+        self.m_classify.setChecked(self.study.settings.classify_folders)
+        self.m_classify.toggled.connect(lambda _: self._form_changed())
+        found = Counter(folder_class(i.path, i.folder) or "none" for i in self.study.images())
+        self._card(v, QLabel("Classification", objectName="tileTitle"), self.m_classify,
+                   QLabel("Start value only, change it per image with ⌥1, ⌥2 and ⌥3. Exclude does not count "
+                          "and is never exported.", objectName="tileSub", wordWrap=True),
+                   QLabel(f"Found: {found['include']} include, {found['maybe']} maybe, {found['exclude']} exclude, "
+                          f"{found['none']} without a class folder", objectName="tileSub", wordWrap=True))
+
+    def _page_sidebar(self, v: QVBoxLayout) -> None:
         self._card(v, self._levels_box())
 
     # ── folders: one row per folder, the file tree on request ──
@@ -1183,7 +1260,7 @@ class StudySettings(StudyForm, QDialog):
         old = self._folders_box()                # f_list and the tree the rest of the form reads, kept hidden
         old.hide(); l.addWidget(old)
         self.f_rows = QVBoxLayout(); self.f_rows.setSpacing(0); l.addLayout(self.f_rows)
-        l.addWidget(QLabel("Sub-folders included · .nk_cache skipped", objectName="tileSub"))
+        l.addWidget(QLabel("Sub-folders included, .nk_cache skipped", objectName="tileSub"))
         self.tree.setMinimumHeight(220)
         l.addWidget(Fold("Files", self.tree))
         return w
@@ -1223,30 +1300,34 @@ class StudySettings(StudyForm, QDialog):
         delims, roles = self._delims(), self._roles()
         bad = [n for n in self._names if self._unassigned(n, delims, roles)]
         self.notread_card.setVisible(bool(bad))
-        self.notread_title.setText(f"Not read · {len(bad)} file{'s' if len(bad) != 1 else ''}")
+        self.notread_title.setText(f"Not read, {len(bad)} file{'s' if len(bad) != 1 else ''}")
         self.notread_list.setText("These names don't match the scheme – they get no subject:\n"
                                   + ", ".join(bad[:12]) + (f" … +{len(bad) - 12}" if len(bad) > 12 else ""))
         if hasattr(self, "g_fold"):
             n = self.g_table.rowCount()
             done = sum(bool(self.g_table.item(r, 1) and self.g_table.item(r, 1).text().strip()) for r in range(n))
-            self.g_fold.btn.setText(f"Condition per subject · {done} of {n} set · only if not in the file name")
+            self.g_fold.btn.setText(f"Condition per subject, {done} of {n} set, only if not in the file name")
 
     # ── sidebar order ──
     def _levels_box(self) -> QWidget:
         from ..study import LEVEL_LABELS, level_value
         w = QWidget(); l = QVBoxLayout(w); l.setContentsMargins(0, 0, 0, 0); l.setSpacing(6)
-        l.addWidget(QLabel("Sidebar order", objectName="tileTitle"))
+        l.addWidget(QLabel("Group by, in this order", objectName="tileTitle"))
         self.lv_list = QListWidget(); self.lv_list.setDragDropMode(QAbstractItemView.InternalMove)
-        self.lv_list.setSpacing(4); self.lv_list.setFixedHeight(4 * 34 + 8)
+        self.lv_list.setSpacing(4); self.lv_list.setFixedHeight(len(self.study.level_order) * 34 + 8)
         imgs = self.study.images()
         for lv in self.study.level_order:
             empty = not any(level_value(self.study, i, lv) for i in imgs)
-            it = QListWidgetItem(f"⋮⋮  {LEVEL_LABELS[lv]}" + ("  · empty, skipped" if empty else ""))
+            it = QListWidgetItem(f"{LEVEL_LABELS[lv]}" + ("  (empty, skipped)" if empty else ""))
             it.setData(Qt.UserRole, lv)
+            it.setFlags(it.flags() | Qt.ItemIsUserCheckable)
+            it.setCheckState(Qt.Unchecked if lv in self.study.hidden_levels else Qt.Checked)
             self.lv_list.addItem(it)
         self.lv_list.model().rowsMoved.connect(lambda *_: self._form_changed())
+        self.lv_list.itemChanged.connect(lambda *_: self._form_changed())
         l.addWidget(self.lv_list)
-        l.addWidget(QLabel("Drag to reorder · empty levels are skipped", objectName="tileSub"))
+        l.addWidget(QLabel("Tick the levels to show, drag to reorder. Empty levels are skipped. Cell type "
+                           "followed by Marker shows as one row, e.g. Treg 5hmc.", objectName="tileSub", wordWrap=True))
         return w
 
     @staticmethod
@@ -1271,8 +1352,13 @@ class StudySettings(StudyForm, QDialog):
     def _page_seg(self, v: QVBoxLayout) -> None:
         self.seg_summary = self._summary_label(); v.addWidget(self.seg_summary)
         self._card(v, self._help_form([("What is measured", self._target_box(), "")]))
-        body = QHBoxLayout(); body.setSpacing(16)
-        self.sample_img = QLabel("No sample image", objectName="sampleImage"); self.sample_img.setFixedSize(380, 380)
+        self.nuc_card = self._nucleus_model_box(); v.addWidget(self.nuc_card)
+        self.r_nuc.toggled.connect(lambda _: self._sync_nucleus_model())
+        self._sync_nucleus_model()
+        body = QVBoxLayout() if self.embedded else QHBoxLayout()    # embedded: the narrow step inspector
+        body.setSpacing(16)
+        self.sample_img = QLabel("No sample image", objectName="sampleImage"); self._img = 190 if self.embedded else 380
+        self.sample_img.setFixedSize(self._img, self._img)
         self.sample_img.setAlignment(Qt.AlignCenter)
         left = QVBoxLayout(); left.addWidget(self.sample_img); self.sample_cap = QLabel("", objectName="caption")
         left.addWidget(self.sample_cap); left.addStretch(1)
@@ -1296,7 +1382,7 @@ class StudySettings(StudyForm, QDialog):
             dl.addWidget(lo); dl.addWidget(QLabel("–")); dl.addWidget(hi)
             g.addWidget(head, 0, 0, 1, 2)
             g.addWidget(QLabel("Pixel size", objectName="caption"), 1, 0)
-            g.addWidget(QLabel(f"{px:.3f} µm/px · from file" if px else "unknown"), 1, 1)
+            g.addWidget(QLabel(f"{px:.3f} µm/px, from file" if px else "unknown"), 1, 1)
             g.addWidget(QLabel("Images", objectName="caption"), 2, 0); g.addWidget(QLabel(str(count)), 2, 1)
             g.addWidget(QLabel("Nucleus Ø", objectName="caption"), 3, 0); g.addWidget(dia, 3, 1)
             g.addWidget(cnt, 4, 0, 1, 2); g.addWidget(seg, 5, 0, 1, 2)
@@ -1355,20 +1441,23 @@ class StudySettings(StudyForm, QDialog):
             rgb[out & (((yy + xx) // 8) % 2 == 0)] = (230, 140, 20)
             rgb[find_boundaries(np.where(keep[cp], cp, 0), mode="thick")] = (40, 200, 90)
             n_keep, n_out = int(keep.sum()), int((sizes[1:] > 0).sum() - keep.sum())
-            self.sample_cap.setText(f"{info.path.name} · {n_keep} kept · {n_out} outside size range")
+            self.sample_cap.setText(f"{info.path.name}, {n_keep} kept, {n_out} outside size range")
         else:
-            self.sample_cap.setText(f"{info.path.name} · not segmented yet")
+            self.sample_cap.setText(f"{info.path.name}, not segmented yet")
         q = QImage(rgb.data, side, side, 3 * side, QImage.Format_RGB888).copy()
-        self.sample_img.setPixmap(QPixmap.fromImage(q).scaled(380, 380, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+        self.sample_img.setPixmap(QPixmap.fromImage(q).scaled(self._img, self._img, Qt.KeepAspectRatio, Qt.SmoothTransformation))
 
     def _page_i0(self, v: QVBoxLayout) -> None:
         self.i0_summary = self._summary_label(); v.addWidget(self.i0_summary)
+        self._card(v, QLabel("Stains", objectName="tileTitle"),
+                   self._form([("Stain profile:", self.m_stain), ("Main OD:", self.m_mainod)]),
+                   self.m_stain_hint, self.m_stain_warn)
         self._card(v, self._help_form([
             ("I₀ from", self.m_scope, "“Per cell” measures the light right next to each cell – right for "
                                       "vignetted images. “Per image” only for evenly lit images."),
             ("", self.m_scope_hint, ""),
             ("Fields", self.m_fields, "How many background fields give one I₀ (their mean)."),
-            ("Check", self.m_check, "Fixed range · relative to the image's free background · local: the "
+            ("Check", self.m_check, "Fixed range, relative to the image's free background, local: the "
                                     "fields must agree with each other."),
             ("Allowed deviation", self.m_rel, "Outside it a cell gets an I₀ warning; you decide and can still confirm it."),
         ]))
@@ -1376,7 +1465,7 @@ class StudySettings(StudyForm, QDialog):
                           ("Distance from contour:", self.m_rin), ("… up to:", self.m_rout),
                           ("Fixed range from:", self.m_imin), ("… to:", self.m_imax)])
         self._card(v, Fold("Advanced – grey value, field size and distance, fixed range", adv))
-        self._scope_mode()
+        self._scope_mode(); self._stain_mode()
 
     def _page_analysis(self, v: QVBoxLayout) -> None:
         self._card(v, self._form_analysis())
@@ -1384,18 +1473,6 @@ class StudySettings(StudyForm, QDialog):
     def _page_display(self, v: QVBoxLayout) -> None:
         from .app import _recall, _remember
         from PySide6.QtWidgets import QApplication
-        from .style import apply_look
-        seg = QFrame(objectName="segment"); sl = QHBoxLayout(seg); sl.setContentsMargins(0, 0, 0, 0); sl.setSpacing(0)
-        grp = QButtonGroup(seg); now = _recall("theme") or "system"
-        for i, (key, text) in enumerate((("system", "System"), ("light", "Light"), ("dark", "Dark"))):
-            b = QPushButton(text); b.setCheckable(True); b.setChecked(key == now)
-            b.setProperty("first", i == 0); b.setProperty("last", i == 2)
-            b.clicked.connect(lambda _=False, k=key: (_remember(theme=k), apply_look(QApplication.instance(), k)))
-            grp.addButton(b); sl.addWidget(b)
-        row = QHBoxLayout(); row.addWidget(seg); row.addStretch(1)
-        box = QWidget(); box.setLayout(row)
-        self._card(v, QLabel("Appearance", objectName="tileTitle"), box,
-                   QLabel("For the whole app on this computer · applies right away", objectName="tileSub"))
         on = _recall("fill_kept")
         fill = QCheckBox("Fill kept cells / nuclei in green"); fill.setChecked(True if on is None else bool(on))
         alpha = QSlider(Qt.Horizontal); alpha.setRange(10, 80); alpha.setSingleStep(5)
@@ -1407,6 +1484,18 @@ class StudySettings(StudyForm, QDialog):
         row = QHBoxLayout(); row.addWidget(QLabel("Opacity:")); row.addWidget(alpha, 1); row.addWidget(pct)
         box = QWidget(); box.setLayout(row)
         self._card(v, fill, box)
+        floating = QCheckBox(tr("Allow panels to be dragged out into their own window"))
+        floating.setChecked(bool(_recall("allow_float")))
+
+        def set_floating(on: bool) -> None:
+            _remember(allow_float=on)
+            for w in QApplication.topLevelWidgets():      # the main window applies it at once
+                if hasattr(w, "docks"):
+                    w.docks.set_floating(on)
+        floating.toggled.connect(set_floating)
+        self._card(v, QLabel(f"<b>{tr('Panels')}</b>"), floating,
+                   QLabel(tr("Off: panels move and form tabs inside the main window only. "
+                             "Panels already outside come back."), objectName="caption", wordWrap=True))
 
     def _page_templates(self, v: QVBoxLayout) -> None:
         b = QPushButton("Save as template …"); b.clicked.connect(self._save_template)
@@ -1471,23 +1560,26 @@ class StudySettings(StudyForm, QDialog):
         w = self._work().settings
         if hasattr(self, "seg_summary"):
             what = TARGET_LABELS[TARGET_NUCLEUS if self.r_nuc.isChecked() else TARGET_CELL].capitalize()
-            area = (" · ".join(f"{o} Ø {r.get('min_d', 0):g}–{r.get('max_d', 0) or '∞'} µm"
+            area = (", ".join(f"{o} Ø {r.get('min_d', 0):g}–{r.get('max_d', 0) or '∞'} µm"
                                for o, r in w.objectives.items() if r.get("segment", True))
                     or (f"{w.min_cell_area}–{w.max_cell_area or '∞'} px" if w.min_cell_area or w.max_cell_area
                         else "any area"))
-            self.seg_summary.setText(f"{what} · {segmentation_text(w)} · {area}"
-                                     + (" · debris flag on" if w.debris_h else ""))
+            self.seg_summary.setText(f"{what}, {segmentation_text(w)}, {area}"
+                                     + (", debris flag on" if w.debris_h else ""))
             per = "image" if w.i0_scope == I0_PER_IMAGE else "cell"
-            self.i0_summary.setText(f"{w.i0_fields} fields of {w.i0_field_size}×{w.i0_field_size} px per {per} · "
-                                    f"{i0_rule(w)}")
+            self.i0_summary.setText(
+                (f"Main OD: DAB only ({w.stain_preset}), I₀ from a ring around the cell, grey value column: "
+                 if w.main_od == OD_DAB else "")
+                + f"{w.i0_fields} fields of {w.i0_field_size}×{w.i0_field_size} px per {per}, {i0_rule(w)}")
         if hasattr(self, "_tile_sub"):
             objs = ", ".join(f"{o} {'counted' if r['count'] else 'off'}" for o, r in w.objectives.items()
                              if r.get("segment", True))
             per = "image" if w.i0_scope == I0_PER_IMAGE else "nucleus"
             for key, text in {
-                "images": f"{len(self._work().folders)} folder(s) · {', '.join(ROLE_LABELS.get(r, r) for r in self._roles() if r != ROLE_IGNORE)}",
+                "images": f"{len(self._work().folders)} folder(s), {', '.join(ROLE_LABELS.get(r, r) for r in self._roles() if r != ROLE_IGNORE)}",
                 "seg": objs or segmentation_text(w),
-                "i0": f"{w.i0_fields} fields per {per} · {i0_rule(w)}",
+                "i0": (f"DAB only ({w.stain_preset}), ring median" if w.main_od == OD_DAB
+                       else f"{w.i0_fields} fields per {per}, {i0_rule(w)}"),
                 "analysis": f"Positive above OD {w.pos_threshold:g}" if w.pos_threshold else "No positive/negative call",
                 "display": "Contour fill and opacity",
                 "templates": "Save as a template for the next study",
@@ -1519,7 +1611,12 @@ class StudySettings(StudyForm, QDialog):
             items = {self.lv_list.item(i).data(Qt.UserRole): self.lv_list.item(i).text() for i in range(self.lv_list.count())}
             self.lv_list.clear()
             for lv in self.orig.level_order:
-                it = QListWidgetItem(items[lv]); it.setData(Qt.UserRole, lv); self.lv_list.addItem(it)
+                it = QListWidgetItem(items[lv]); it.setData(Qt.UserRole, lv)
+                it.setFlags(it.flags() | Qt.ItemIsUserCheckable)
+                it.setCheckState(Qt.Unchecked if lv in self.orig.hidden_levels else Qt.Checked)
+                self.lv_list.addItem(it)
+        if hasattr(self, "m_classify"):
+            self.m_classify.setChecked(self.orig.settings.classify_folders)
         self._ready = True
         self._form_changed()
 
@@ -1535,7 +1632,7 @@ class StudySettings(StudyForm, QDialog):
         w = self._work()
         w.save()
         self.orig, self.study, self.saved = copy.deepcopy(w), copy.deepcopy(w), w
-        self.study_btn.setText(f"●  {w.name}   ▾")
+        self.study_btn.setText(f"{w.name}   ▾")
         self._form_changed()
         self.footer_text.setText("✓ Saved")
 

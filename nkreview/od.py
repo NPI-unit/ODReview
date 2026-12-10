@@ -20,10 +20,19 @@ STAIN_PRESETS: dict[str, list[list[float]]] = {
     "H DAB": [[0.650, 0.704, 0.286],
               [0.268, 0.570, 0.776],
               [0.0, 0.0, 0.0]],
+    # Treg slides: teal FoxP3 chromogen next to DAB. Both measured on the lab's
+    # own images (AG Javelle, 12 staining days): DAB from NK cells, FoxP3 from
+    # the teal edge of all Treg objects. No FoxP3-only control exists, so the
+    # FoxP3 vector is an estimate.
+    "FoxP3 DAB": [[0.90, 0.35, 0.24],
+                  [0.48, 0.60, 0.63],
+                  [0.0, 0.0, 0.0]],
 }
 DEFAULT_PRESET = "H DAB"
+FOXP3_PRESET = "FoxP3 DAB"
 # Channel names as they appear in the export. The counterstain is unknown
-# (maybe none), so channel 1 is reported neutrally as the "H" channel.
+# (maybe none), so channel 1 is reported neutrally as the "H" channel. With
+# the FoxP3 preset that first channel is FoxP3.
 CHANNELS = ("h", "dab", "rest")
 DAB = 1
 

@@ -4,10 +4,10 @@ and the three tools (select, draw a cell freehand, drag a background ROI)."""
 from __future__ import annotations
 
 import numpy as np
-from PySide6.QtCore import QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import QBrush, QColor, QFont, QImage, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, Signal
+from PySide6.QtGui import QBrush, QColor, QFont, QImage, QPainter, QPainterPath, QPen, QPixmap, QTransform
 from PySide6.QtWidgets import (
-    QGraphicsEllipseItem, QGraphicsPathItem, QGraphicsPixmapItem, QGraphicsRectItem, QGraphicsScene,
+    QFrame, QGraphicsEllipseItem, QGraphicsPathItem, QGraphicsPixmapItem, QGraphicsRectItem, QGraphicsScene,
     QGraphicsSimpleTextItem, QGraphicsView,
 )
 
@@ -20,12 +20,14 @@ CONTOUR_COLORS = {"keep": "#1B7A4D", "open": "#FFFFFF", "halo": "#2B2F36", "gone
 # dashed thin line was hard to see.
 CONTOUR_PENS = {"keep": ("keep", 2.5, Qt.SolidLine), "open": ("open", 2.5, Qt.SolidLine),
                 "warn": ("warn", 3.0, Qt.SolidLine), "gone": ("gone", 1.5, Qt.DashLine),
-                "sel": ("sel", 3.0, Qt.SolidLine)}
+                "sel": ("sel", 3.0, Qt.SolidLine), "unsure": ("warn", 2.5, Qt.DashLine)}
 
 
 def contour_state(r: dict) -> str:
-    if r["status"] == "discarded":
+    if r["status"] == "discarded" or r.get("edge"):
         return "gone"
+    if r.get("unsure"):
+        return "unsure"
     if r["status"] == "excluded" or (r.get("i0_warning") and not r.get("confirmed")):
         return "warn"
     return "keep" if r.get("confirmed") else "open"
@@ -82,6 +84,11 @@ def legend_icon(kind: str, fill_alpha: float = 0.0) -> QPixmap:
 
 
 class ImageView(QGraphicsView):
+    """Navigation as in ErysReview's canvas: the view is a centre and a scale (image px per
+    widget px) set in one place, no scroll bars, never zoomed out past the whole image.
+    The centre may go up to an image edge, so any nucleus can sit in the middle."""
+    MIN_SCALE = 1 / 64
+    ZOOM_STEP = 0.85            # one wheel notch
     cellClicked = Signal(int)                 # 0 = background
     polygonDrawn = Signal(list)               # [[x, y], ...] image px
     roiDrawn = Signal(list)                   # [x0, y0, x1, y1]
@@ -91,14 +98,24 @@ class ImageView(QGraphicsView):
     noteClicked = Signal(int)                 # tool "Note": the cell clicked
     markDrawn = Signal(float, float, float)   # tool "Note" next to cells: a new comment circle x, y, r
     markClicked = Signal(int)                 # tool "Note" on an existing comment circle (index)
+    proposalClicked = Signal(int)             # review round 2: a pale candidate (index)
+    moved = Signal()                          # zoomed or scrolled: the decision pill follows
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setScene(QGraphicsScene(self))
         self.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
-        self.setTransformationAnchor(QGraphicsView.AnchorUnderMouse)
-        self.setDragMode(QGraphicsView.ScrollHandDrag)
+        self.setFrameShape(QFrame.NoFrame)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.setTransformationAnchor(QGraphicsView.NoAnchor)
+        self.setResizeAnchor(QGraphicsView.NoAnchor)
+        self.setAlignment(Qt.AlignLeft | Qt.AlignTop)
+        self.setViewportUpdateMode(QGraphicsView.FullViewportUpdate)
         self.setFocusPolicy(Qt.NoFocus)        # hotkeys stay with the window
+        self._view = (0.0, 0.0, 1.0)           # centre x, y, scale
+        self._view_fit = True
+        self._pan: tuple | None = None          # (press pos, cx, cy) while dragging the image
         self._pix = QGraphicsPixmapItem()
         self._pix.setTransformationMode(Qt.SmoothTransformation)
         self.scene().addItem(self._pix)
@@ -126,19 +143,89 @@ class ImageView(QGraphicsView):
         self.contours_visible = True
         self.colors = CONTOUR_COLORS
         self.fill_kept, self.fill_alpha = True, 0.35   # display preference (app.json)
+        self._prop_items: list = []                       # (index, path item) of the pale candidates
 
     # ── content ─────────────────────────────────────────────
     def set_pixmap(self, rgb: np.ndarray, fit: bool = False) -> None:
         self._pix.setPixmap(QPixmap.fromImage(to_qimage(rgb)))
-        self.scene().setSceneRect(QRectF(self._pix.pixmap().rect()))
-        if fit:
+        if fit or self._view_fit:
             self.fit()
+        else:
+            self._apply_view(*self._view)
+
+    # ── view: centre and scale ──────────────────────────────
+    def _size(self) -> tuple[int, int]:
+        r = self._pix.pixmap().rect()
+        return max(r.width(), 1), max(r.height(), 1)
+
+    def _fit_scale(self) -> float:
+        w, h = self._size()
+        return max(w / max(self.viewport().width(), 2), h / max(self.viewport().height(), 2))
+
+    def _apply_view(self, cx: float, cy: float, scale: float) -> None:
+        """The one place that moves the view."""
+        w, h = self._size()
+        W, H = max(self.viewport().width(), 2), max(self.viewport().height(), 2)
+        fit = self._fit_scale()
+        scale = min(max(scale, self.MIN_SCALE), fit)
+        self._view_fit = scale >= fit * (1 - 1e-9)
+        hw, hh = scale * W / 2, scale * H / 2
+
+        def clamp(c: float, n: int, half: float) -> float:   # a side that fits stays centred
+            return n / 2 if half * 2 >= n else min(max(c, 0.0), float(n))
+        cx, cy = clamp(cx, w, hw), clamp(cy, h, hh)
+        self._view = (cx, cy, scale)
+        k, x0, y0 = 1 / scale, cx - hw, cy - hh
+        self.setSceneRect(QRectF(x0, y0, 2 * hw, 2 * hh))
+        self.setTransform(QTransform(k, 0, 0, k, -x0 * k, -y0 * k))
+        self.viewport().update()
+        self.moved.emit()
 
     def fit(self) -> None:
-        self.fitInView(self._pix, Qt.KeepAspectRatio)
+        w, h = self._size()
+        self._apply_view(w / 2, h / 2, self._fit_scale())
 
     def zoom_to(self, x: float, y: float, size: float = 220) -> None:
-        self.fitInView(QRectF(x - size / 2, y - size / 2, size, size), Qt.KeepAspectRatio)
+        """`size` image px across the shorter side of the view, centred on x, y."""
+        self._apply_view(x, y, size / max(min(self.viewport().width(), self.viewport().height()), 2))
+
+    def centerOn(self, x: float, y: float) -> None:          # noqa: N802 — keeps Qt's name
+        self._apply_view(x, y, self._view[2])
+
+    def is_fit(self) -> bool:
+        return self._view_fit
+
+    def resizeEvent(self, e) -> None:
+        """Sidebar in or out, another monitor: the same spot stays in the middle."""
+        super().resizeEvent(e)
+        if self._view_fit:
+            self.fit()
+        else:
+            self._apply_view(*self._view)
+
+    def set_proposals(self, props: list, selected: int = -1) -> None:
+        """Round 2: pale candidates as their own contours; approved ones are drawn cells by now."""
+        for _, it in self._prop_items:
+            self.scene().removeItem(it)
+        self._prop_items = []
+        for i, d in enumerate(props):
+            if d["state"] == "approved" or d.get("edge") or len(d["poly"]) < 3:
+                continue
+            path = QPainterPath(QPointF(*d["poly"][0]))
+            for x, y in d["poly"][1:]:
+                path.lineTo(x, y)
+            path.closeSubpath()
+            key, width, style = CONTOUR_PENS["sel" if i == selected else "gone" if d["state"] == "rejected" else "warn"]
+            pen = QPen(QColor(self.colors[key]), width, Qt.DashLine if d["state"] == "unsure" and i != selected else style)
+            pen.setCosmetic(True)
+            it = self.scene().addPath(path, pen); it.setZValue(2.5); it.setVisible(self.contours_visible)
+            self._prop_items.append((i, it))
+
+    def proposal_at(self, x: float, y: float) -> int:
+        for i, it in self._prop_items:
+            if it.path().contains(QPointF(x, y)):
+                return i
+        return -1
 
     def set_cells(self, labels: np.ndarray, rows: list[dict], selected: int = 0) -> None:
         from scipy import ndimage as ndi
@@ -232,7 +319,7 @@ class ImageView(QGraphicsView):
 
     def set_contours_visible(self, on: bool) -> None:
         self.contours_visible = on
-        for it in self._mark_items:
+        for it in self._mark_items + [it for _, it in self._prop_items]:
             it.setVisible(on)
         self.restyle(self._rows, self._selected)
 
@@ -285,15 +372,44 @@ class ImageView(QGraphicsView):
     def set_tool(self, tool: str) -> None:
         self.cancel_field_drag()
         self._tool = tool
-        self.setDragMode(QGraphicsView.ScrollHandDrag if tool == TOOL_SELECT else QGraphicsView.NoDrag)
         self.viewport().setCursor(Qt.OpenHandCursor if tool == TOOL_SELECT else Qt.CrossCursor)
 
+    def _zoom_at(self, pos, factor: float) -> None:
+        """Scale × factor (< 1 = closer) around a viewport point: the image point under it stays put."""
+        p = self.mapToScene(pos.toPoint())
+        cx, cy, s = self._view
+        new = min(max(s * factor, self.MIN_SCALE), self._fit_scale())
+        r = new / s
+        self._apply_view(p.x() + (cx - p.x()) * r, p.y() + (cy - p.y()) * r, new)
+
     def wheelEvent(self, e):
-        k = 1.0015 ** e.angleDelta().y()
-        self.scale(k, k)
+        """Mouse wheel: zoom around the mouse. Trackpad, two fingers: move the picture (⌘ held: zoom)."""
+        from PySide6.QtGui import QInputDevice
+        pad = (e.phase() != Qt.NoScrollPhase or e.device().type() == QInputDevice.DeviceType.TouchPad)
+        if pad and not e.modifiers() & Qt.ControlModifier:      # ControlModifier is ⌘ on macOS
+            d = e.pixelDelta() if not e.pixelDelta().isNull() else e.angleDelta() / 8
+            cx, cy, s = self._view
+            self._apply_view(cx - d.x() * s, cy - d.y() * s, s)
+            return
+        d = e.angleDelta().y()
+        if d:
+            self._zoom_at(e.position(), self.ZOOM_STEP ** (d / 120.0))
+
+    def viewportEvent(self, e):
+        """Trackpad pinch: fingers apart zooms in, together zooms out, around the fingers."""
+        if e.type() == QEvent.NativeGesture and e.gestureType() == Qt.ZoomNativeGesture:
+            self._zoom_at(e.position(), 1.0 / max(1.0 + e.value(), 0.2))
+            return True
+        return super().viewportEvent(e)
 
     def mousePressEvent(self, e):
         pos = self.mapToScene(e.position().toPoint())
+        if e.button() == Qt.MiddleButton or (e.button() == Qt.LeftButton and self._tool == TOOL_SELECT):
+            self._pan = (e.position(), self._view[0], self._view[1])
+            self._press_pos = e.position()
+            if self._tool == TOOL_SELECT:
+                self.viewport().setCursor(Qt.ClosedHandCursor)
+            return
         if e.button() == Qt.LeftButton and self._tool == TOOL_DRAW:
             self._draw_pts = [pos]
             pen = QPen(QColor(self.colors["warn"]), 2); pen.setCosmetic(True)
@@ -352,6 +468,11 @@ class ImageView(QGraphicsView):
         return True
 
     def mouseMoveEvent(self, e):
+        if self._pan is not None:
+            p0, cx, cy = self._pan
+            s = self._view[2]
+            self._apply_view(cx - (e.position().x() - p0.x()) * s, cy - (e.position().y() - p0.y()) * s, s)
+            return
         pos = self.mapToScene(e.position().toPoint())
         if self._field_drag >= 0:
             d = pos - self._field_from
@@ -377,6 +498,8 @@ class ImageView(QGraphicsView):
         super().mouseMoveEvent(e)
 
     def mouseReleaseEvent(self, e):
+        if self._pan is not None and e.button() in (Qt.LeftButton, Qt.MiddleButton):
+            self._pan = None
         if self._field_drag >= 0:
             k, self._field_drag = self._field_drag, -1
             pos = self.mapToScene(e.position().toPoint())
@@ -407,7 +530,6 @@ class ImageView(QGraphicsView):
             if r.width() >= 5 and r.height() >= 5:
                 self.roiDrawn.emit([r.left(), r.top(), r.right(), r.bottom()])
             return
-        super().mouseReleaseEvent(e)
         if self._tool == TOOL_SELECT and e.button() == Qt.LeftButton and self._press_pos is not None:
             moved = (e.position() - self._press_pos).manhattanLength()
             self._press_pos = None
@@ -415,5 +537,25 @@ class ImageView(QGraphicsView):
                 p = self.mapToScene(e.position().toPoint())
                 x, y = int(p.x()), int(p.y())
                 h, w = self._labels.shape
-                self.cellClicked.emit(int(self._labels[y, x]) if 0 <= x < w and 0 <= y < h else 0)
+                k = self.proposal_at(p.x(), p.y())
+                if k >= 0 and not (0 <= x < w and 0 <= y < h and self._labels[y, x]):
+                    self.proposalClicked.emit(k)
+                else:
+                    self.cellClicked.emit(int(self._labels[y, x]) if 0 <= x < w and 0 <= y < h else 0)
         self.viewport().setCursor(Qt.OpenHandCursor if self._tool == TOOL_SELECT else Qt.CrossCursor)
+
+
+def _mirrored(fn):
+    """Split view: what the left side shows of cells and fields, the right side (twin) shows too."""
+    def f(self, *a, **k):
+        fn(self, *a, **k)
+        if self.twin is not None:
+            getattr(self.twin, fn.__name__)(*a, **k)
+    f.__name__ = fn.__name__
+    return f
+
+
+ImageView.twin = None
+for _n in ("set_cells", "restyle", "set_proposals", "set_marks", "set_fields", "set_contours_visible",
+           "set_fields_visible", "set_fill"):
+    setattr(ImageView, _n, _mirrored(getattr(ImageView, _n)))

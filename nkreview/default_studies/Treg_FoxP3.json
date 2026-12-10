@@ -1,0 +1,84 @@
+{
+  "name": "Treg FoxP3",
+  "folders": [
+    "/Volumes/INTENSO/01_UNI/03_FORTE/AG Javelle/Treg"
+  ],
+  "delimiters": [
+    " ",
+    "_"
+  ],
+  "roles": [
+    "proband",
+    "zelltyp",
+    "marker",
+    "ignorieren",
+    "datum",
+    "bildnr"
+  ],
+  "groups": {},
+  "target": "zelle",
+  "settings": {
+    "gray_mode": "mean",
+    "main_od": "dab",
+    "i0_scope": "zelle",
+    "i0_fields": 3,
+    "i0_field_size": 9,
+    "i0_ring_inner": 14,
+    "i0_ring_outer": 40,
+    "i0_check": "absolut",
+    "i0_min": 210.0,
+    "i0_max": 220.0,
+    "i0_rel_pct": 3.0,
+    "min_cell_area": 500,
+    "max_cell_area": 8000,
+    "pos_threshold": 0.0,
+    "od_high": 0.3,
+    "debris_h": 0.0,
+    "method": "threshold",
+    "threshold": 0.08,
+    "grow": 10,
+    "min_area": 500,
+    "ring_inner": 15,
+    "ring_outer": 60,
+    "ring_warn_pct": 5.0,
+    "stain_preset": "FoxP3 DAB",
+    "stain_vectors": [
+      [
+        0.9,
+        0.35,
+        0.24
+      ],
+      [
+        0.48,
+        0.6,
+        0.63
+      ],
+      [
+        0.0,
+        0.0,
+        0.0
+      ]
+    ],
+    "cellpose": {
+      "diameter": 30.0,
+      "flow_threshold": 0.4,
+      "cellprob_threshold": 0.0,
+      "model": "cpsam",
+      "roi_mode": "dab",
+      "roi_dab_threshold": 0.04,
+      "roi_min_area": 150,
+      "roi_pad": 48,
+      "input": "rgb",
+      "pixel_size": 0.0
+    },
+    "objectives": {}
+  },
+  "created_at": "",
+  "level_order": [
+    "zeitpunkt",
+    "gruppe",
+    "proband",
+    "objective"
+  ],
+  "app_version": "0.11.0"
+}

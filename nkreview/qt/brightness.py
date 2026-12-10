@@ -237,7 +237,7 @@ class BrightnessDialog(QDialog):
 
         foot = QFrame(objectName="settingsFooter")
         fh = QHBoxLayout(foot); fh.setContentsMargins(18, 12, 18, 12); fh.setSpacing(10)
-        hint = QLabel("Mouse wheel zooms · right button drags", objectName="caption")
+        hint = QLabel("Mouse wheel zooms, right button drags", objectName="caption")
         cancel = QPushButton("Cancel"); cancel.clicked.connect(self.reject)
         ok = QPushButton("Apply"); ok.setProperty("class", "primary"); ok.clicked.connect(self.apply)
         fh.addWidget(hint, 1); fh.addWidget(cancel); fh.addWidget(ok)

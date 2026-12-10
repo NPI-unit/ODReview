@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ODReview – Ablauf zeigt den Stand (Entwurf)</title>
+<style>
+/* colours: same tokens as settings-v2.html (style.py light/dark) */
+:root{--bg:#F2F4F7;--panel:#FFFFFF;--alt:#E8ECF2;--fg:#1A2233;--fg2:#5A6577;--muted:#616B7C;--line:#E3E7EE;--acc:#2161D9;--onacc:#FFFFFF;--ok:#1B7A4D;--warn:#975E0C}
+.dark{--bg:#232C3B;--panel:#1F2837;--alt:#2A3447;--fg:#E8ECF2;--fg2:#98A2B3;--muted:#969DAA;--line:#364152;--acc:#5B9CFF;--onacc:#1B2330;--ok:#4CC596;--warn:#F5A742}
+*{box-sizing:border-box}body{margin:0;font:13px/1.45 -apple-system,BlinkMacSystemFont,"SF Pro Text","Helvetica Neue",sans-serif;background:var(--bg);color:var(--fg)}
+.top{display:flex;gap:12px;align-items:center;padding:14px 20px}
+.top h1{font-size:15px;margin:0 auto 0 0;font-weight:600}
+.seg{display:inline-flex;background:var(--alt);border-radius:8px;padding:2px}
+.seg button{border:0;background:transparent;color:var(--fg2);font:inherit;padding:5px 12px;border-radius:6px;cursor:pointer}
+.seg button.on{background:var(--panel);color:var(--fg);font-weight:600;box-shadow:0 0 0 1px var(--line)}
+.win{margin:0 20px 20px;background:var(--panel);border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.tabs{display:flex;gap:2px;padding:8px 10px 0;background:var(--bg);border-bottom:1px solid var(--line)}
+.tabs span{padding:6px 14px;border-radius:8px 8px 0 0;color:var(--fg2)}.tabs .on{background:var(--panel);color:var(--fg);font-weight:600;border:1px solid var(--line);border-bottom:0}
+.flow{display:flex;align-items:stretch;gap:0;padding:26px 22px;overflow-x:auto}
+.step{flex:1;min-width:150px;border:1px solid var(--line);border-radius:12px;padding:12px 14px;background:var(--panel);cursor:pointer;position:relative}
+.step:hover{border-color:var(--acc)}
+.step .h{display:flex;align-items:center;gap:6px;font-weight:600;margin-bottom:6px}
+.step .n{width:20px;height:20px;border-radius:50%;background:var(--alt);color:var(--fg2);display:grid;place-items:center;font-size:11px}
+.step .l{color:var(--fg2);font-size:12px}
+.step .v{font-size:12px}
+.bar{height:6px;border-radius:3px;background:var(--alt);margin:8px 0 4px;overflow:hidden}.bar i{display:block;height:100%;background:var(--acc)}
+.bar.ok i{background:var(--ok)}
+.st{font-size:11px;color:var(--muted)}
+.open{display:block;margin-top:6px;color:var(--acc);font-size:11px}
+.arrow{align-self:center;color:var(--muted);padding:0 6px;font-size:16px}
+.note{margin:0 22px 22px;font-size:12px;color:var(--fg2);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:10px 12px}
+.ann{font-size:11px;color:var(--acc);border:1px dashed var(--acc);border-radius:6px;padding:6px 10px;margin:0 22px 14px}
+/* the separate window */
+.dlg{margin:0 20px 30px;max-width:720px;background:var(--panel);border:1px solid var(--line);border-radius:12px;box-shadow:0 8px 30px #0002}
+.dlg .tb{display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--line);color:var(--fg2);font-size:12px}
+.dot{width:11px;height:11px;border-radius:50%;background:var(--alt)}
+.dlg main{padding:18px 22px}
+.dlg h2{font-size:18px;margin:0 0 12px}
+.card{border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin-bottom:12px}
+.card b{display:block;margin-bottom:6px}
+.chip{display:inline-block;border:1px solid var(--line);border-radius:6px;padding:3px 8px;margin:0 4px 4px 0;background:var(--bg)}
+.chip.r{border-color:var(--acc)}
+.foot{display:flex;justify-content:flex-end;gap:8px;padding:12px 22px;border-top:1px solid var(--line)}
+.btn{border:1px solid var(--line);background:var(--panel);color:var(--fg);border-radius:7px;padding:5px 12px}
+.btn.p{background:var(--acc);color:var(--onacc);border-color:var(--acc)}
+</style></head><body>
+<div class="top"><h1>Ablauf zeigt den aktuellen Stand (Entwurf)</h1>
+ <span class="seg" id="modeSeg"><button class="on" data-m="light">Light</button><button data-m="dark">Dark</button></span></div>
+
+<div class="win">
+ <div class="tabs"><span>Image</span><span class="on">Workflow</span></div>
+ <div class="flow">
+  <div class="step" id="sImages">
+   <div class="h"><span class="n">1</span>Images</div>
+   <div class="v">7 images, 1 folder</div><div class="l">20× 7</div>
+   <div class="st">test</div><span class="open">opens window ↗</span></div>
+  <span class="arrow">→</span>
+  <div class="step"><div class="h"><span class="n">2</span>Segmentation</div>
+   <div class="v">Trained on C2C12 Ki67</div><div class="l">20×: Ø 5.6–23.9 µm</div>
+   <div class="bar"><i style="width:0%"></i></div><div class="st">0 of 7 segmented</div></div>
+  <span class="arrow">→</span>
+  <div class="step"><div class="h"><span class="n">3</span>Pale candidates</div>
+   <div class="v">Enhanced contrast + search</div><div class="l">prepared with Segmentation</div>
+   <div class="bar"><i style="width:0%"></i></div><div class="st">0 of 7 prepared</div></div>
+  <span class="arrow">→</span>
+  <div class="step"><div class="h"><span class="n">4</span>Review</div>
+   <div class="v">3 rounds</div><div class="l">stained, pale, whole image</div>
+   <div class="bar ok"><i style="width:14%"></i></div><div class="st">1 of 7 finished</div></div>
+  <span class="arrow">→</span>
+  <div class="step"><div class="h"><span class="n">5</span>Measure OD</div>
+   <div class="v">Grey OD</div><div class="l">I₀ per cell, local check ±3 %</div></div>
+  <span class="arrow">→</span>
+  <div class="step"><div class="h"><span class="n">6</span>Export</div>
+   <div class="v">summary.csv</div><div class="l">confirmed nuclei only</div></div>
+ </div>
+ <div class="ann">Draft note: every step reads the study as it is now (model, magnification, rounds, I₀) and the counts from the images; a change in Settings shows here at once. Clicking a step opens its settings in a window of its own (here: Images).</div>
+ <div class="note">Click a step to change it. Computing only via File › Segmentation … › Start.</div>
+</div>
+
+<div class="dlg" id="dlg">
+ <div class="tb"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span style="margin-left:8px">Images – Blind P2ME02R2</span></div>
+ <main>
+  <h2>Images</h2>
+  <div class="card"><b>Folders</b>/Users/…/Desktop/test<br><span class="st">7 images, 20× 7, sub-folders included, .nk_cache skipped</span>
+   <div style="margin-top:8px"><span class="btn">+ Add folder</span> <span class="btn">Remove</span></div></div>
+  <div class="card"><b>What is in the file name?</b>
+   <span class="chip r">2026-11-12<br>Date</span><span class="chip r">C2C12<br>Cell type</span><span class="chip r">Ki67<br>Marker</span><span class="chip r">P2ME02R2<br>Subject</span><span class="chip">20x<br>–</span><span class="chip r">013<br>Image no.</span>
+   <div class="st" style="color:var(--ok)">✓ 7 of 7 file names read</div></div>
+ </main>
+ <div class="foot"><span class="btn">Cancel</span><span class="btn p">Save</span></div>
+</div>
+<script>
+document.querySelectorAll('#modeSeg button').forEach(b=>b.onclick=()=>{document.querySelectorAll('#modeSeg button').forEach(x=>x.classList.toggle('on',x===b));document.body.classList.toggle('dark',b.dataset.m==='dark')});
+</script>
+</body></html>

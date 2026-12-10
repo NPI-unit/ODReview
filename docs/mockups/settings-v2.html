@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ODReview – settings draft</title>
+<style>
+:root{--bg:#F2F4F7;--panel:#FFFFFF;--alt:#E8ECF2;--fg:#1A2233;--fg2:#5A6577;--muted:#616B7C;--line:#E3E7EE;--acc:#2161D9;--onacc:#FFFFFF;--ok:#1B7A4D;--warn:#975E0C;--err:#B83A3A}
+.dark{--bg:#232C3B;--panel:#1F2837;--alt:#2A3447;--fg:#E8ECF2;--fg2:#98A2B3;--muted:#969DAA;--line:#364152;--acc:#5B9CFF;--onacc:#1B2330;--ok:#4CC596;--warn:#F5A742;--err:#F26B6B}
+*{box-sizing:border-box}body{margin:0;font:13px/1.45 -apple-system,BlinkMacSystemFont,"SF Pro Text","Helvetica Neue",sans-serif;background:var(--bg);color:var(--fg)}
+.top{display:flex;gap:12px;align-items:center;padding:14px 20px;flex-wrap:wrap}
+.top h1{font-size:15px;margin:0 auto 0 0;font-weight:600}
+.seg{display:inline-flex;background:var(--alt);border-radius:8px;padding:2px}
+.seg button{border:0;background:transparent;color:var(--fg2);font:inherit;padding:5px 12px;border-radius:6px;cursor:pointer}
+.seg button.on{background:var(--panel);color:var(--fg);font-weight:600;box-shadow:0 0 0 1px var(--line)}
+.win{display:grid;grid-template-columns:210px minmax(0,1fr);margin:0 20px 20px;background:var(--panel);border:1px solid var(--line);border-radius:12px;overflow:hidden;min-height:640px}
+nav{background:var(--bg);border-right:1px solid var(--line);padding:12px 8px}
+.study{display:flex;gap:8px;align-items:center;padding:8px;border-radius:8px;border:1px solid var(--line);background:var(--panel);margin-bottom:12px;font-weight:600}
+.dot{width:22px;height:22px;border-radius:6px;background:var(--alt);color:var(--acc);display:grid;place-items:center;font-size:12px}
+nav .h{font-size:11px;color:var(--muted);padding:10px 8px 4px}
+nav a{display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:6px;color:var(--fg);text-decoration:none;cursor:pointer}
+nav a.on{background:var(--alt);font-weight:600}
+nav a .warn{margin-left:auto;color:var(--warn);font-size:11px}
+main{padding:22px 28px;overflow:auto}
+main h2{font-size:20px;margin:0 0 4px;font-weight:700}
+.lead{color:var(--fg2);margin:0 0 18px}
+.grp{margin:0 0 20px}.grp>.t{font-size:11px;color:var(--muted);margin:0 0 6px 12px}
+.list{border:1px solid var(--line);border-radius:10px;background:var(--panel)}
+.row{display:flex;align-items:center;gap:12px;padding:10px 14px;min-height:44px}
+.row+.row{border-top:1px solid var(--line)}
+.row .l{flex:1;min-width:0}.row .s{color:var(--muted);font-size:12px}
+.v{color:var(--fg2)}
+.sw{width:34px;height:20px;border-radius:10px;background:var(--alt);position:relative;cursor:pointer;flex:none;border:0}
+.sw::after{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:var(--panel);box-shadow:0 1px 2px #0003;transition:left .15s}
+.sw.on{background:var(--acc)}.sw.on::after{left:16px}
+.pill{font-size:11px;padding:1px 7px;border-radius:9px;font-weight:600}
+.inc{color:var(--ok);background:color-mix(in srgb,var(--ok) 14%,var(--panel))}
+.may{color:var(--warn);background:color-mix(in srgb,var(--warn) 14%,var(--panel))}
+.exc{color:var(--muted);background:color-mix(in srgb,var(--muted) 14%,var(--panel))}
+.chips{display:flex;gap:6px;flex-wrap:wrap}.chip{border:1px solid var(--line);border-radius:6px;padding:3px 8px;background:var(--bg)}
+.chip.off{opacity:.45;text-decoration:line-through}
+.two{display:grid;grid-template-columns:minmax(0,1fr) 260px;gap:20px;align-items:start}
+.tree{border:1px solid var(--line);border-radius:10px;padding:8px;background:var(--bg);font-size:12px}
+.tree div{padding:3px 6px;border-radius:5px;display:flex;gap:6px;align-items:center}
+.tree .sel{background:var(--alt)}.tree .end{margin-left:auto;display:flex;gap:4px;align-items:center}
+.note{font-size:12px;color:var(--fg2);background:var(--bg);border-radius:8px;padding:10px 12px;border:1px solid var(--line)}
+.hide{display:none}
+@media(max-width:760px){.win{grid-template-columns:1fr}nav{border-right:0;border-bottom:1px solid var(--line)}.two{grid-template-columns:1fr}}
+</style></head><body>
+<div class="top"><h1>ODReview settings draft</h1>
+ <span class="seg" id="studySeg"><button class="on" data-s="nk">NK and Treg</button><button data-s="c2c">Pilot C2C12 ICC</button></span>
+ <span class="seg" id="modeSeg"><button class="on" data-m="light">Light</button><button data-m="dark">Dark</button></span></div>
+
+<div class="win">
+<nav>
+ <div class="study"><span class="dot" id="sDot">T</span><span id="sName">NK and Treg</span><span style="margin-left:auto;color:var(--muted)">⌄</span></div>
+ <div class="h">Study</div>
+ <a class="on" data-p="images">Images and names</a>
+ <a data-p="sidebar">Sidebar and labels</a>
+ <div class="h">Measurement</div>
+ <a data-p="seg">Segmentation <span class="warn">needs new run</span></a>
+ <a data-p="stains">Stains and background I₀</a>
+ <a data-p="analysis">Analysis</a>
+ <div class="h">App</div>
+ <a data-p="look">Appearance</a>
+ <a data-p="tpl">Templates</a>
+</nav>
+<main>
+
+<section id="p-images">
+ <h2>Images and names</h2><p class="lead">Where the images are and how a file name is read.</p>
+ <div class="grp"><div class="t">Study</div><div class="list">
+  <div class="row"><div class="l">Name</div><div class="v" data-k="name"></div></div>
+  <div class="row"><div class="l">What is measured</div><div class="v" data-k="target"></div></div>
+ </div></div>
+ <div class="grp"><div class="t">Folders</div><div class="list">
+  <div class="row"><div class="l"><div data-k="folders"></div><div class="s">Sub-folders included, .nk_cache skipped</div></div><div class="v" data-k="count"></div></div>
+ </div></div>
+ <div class="grp"><div class="t">File name</div><div class="list">
+  <div class="row"><div class="l"><div class="chips" data-k="roles"></div><div class="s" data-k="example"></div></div><div class="v">Edit…</div></div>
+ </div></div>
+ <div class="grp"><div class="t">Classification</div><div class="list">
+  <div class="row"><div class="l">Read Yes / Maybe / No folders<div class="s">Start value only – change it per image in the review. Exclude = not counted, never exported.</div></div><button class="sw" data-sw="cls"></button></div>
+  <div class="row cls-on"><div class="l">Found</div><div class="chips" data-k="clscount"></div></div>
+ </div></div>
+</section>
+
+<section id="p-sidebar" class="hide">
+ <h2>Sidebar and labels</h2><p class="lead">How images are grouped in the main window – per study, so every study keeps its own order.</p>
+ <div class="two"><div>
+ <div class="grp"><div class="t">Group by, in this order</div><div class="list">
+  <div class="row"><div class="l"><div class="chips" data-k="levels"></div><div class="s">Drag to reorder. Empty levels are skipped.</div></div></div>
+  <div class="row"><div class="l">Magnification as a level<div class="s">Off: 10× / 20× / 40× are not a level, the filter still offers them</div></div><button class="sw" data-sw="mag"></button></div>
+ </div></div>
+ <div class="grp"><div class="t">Labels at the end of the name</div><div class="list">
+  <div class="row"><div class="l">Classification<div class="s"><span class="pill inc">include</span> <span class="pill may">maybe</span> <span class="pill exc">exclude</span></div></div><button class="sw" data-sw="lblcls"></button></div>
+  <div class="row"><div class="l">Brightness changed ☀︎</div><button class="sw on" data-fixed></button></div>
+  <div class="row"><div class="l">Has a note</div><button class="sw on" data-fixed></button></div>
+ </div></div>
+ </div>
+ <div><div class="grp"><div class="t">Preview</div><div class="tree" id="tree"></div></div></div></div>
+</section>
+
+<section id="p-seg" class="hide"><h2>Segmentation</h2><p class="lead">Unchanged content, as a grouped list: objective tiles (count by default, segment, Ø), cell area, then “Advanced” folded.</p>
+ <div class="note">⚠ Changes need a new run: File › Segmentation …</div></section>
+<section id="p-stains" class="hide"><h2>Stains and background I₀</h2><p class="lead">The new “Stains” card (DAB / FoxP3 unmixing) stays first, then I₀ fields, then “Advanced” folded.</p>
+ <div class="grp"><div class="t">Stains</div><div class="list"><div class="row"><div class="l">Measure in<div class="s">Grey value counts FoxP3 as signal. Use DAB only for images stained with FoxP3.</div></div><span class="seg"><button>Grey value</button><button class="on">DAB</button></span></div></div></div>
+ <div class="grp"><div class="t">Background I₀</div><div class="list"><div class="row"><div class="l">Fields per image</div><div class="v">3</div></div><div class="row"><div class="l">Valid range</div><div class="v">210 – 220</div></div></div></div></section>
+<section id="p-analysis" class="hide"><h2>Analysis</h2><p class="lead">Positive above OD threshold – same fields as today, as one grouped list.</p></section>
+<section id="p-look" class="hide"><h2>Appearance</h2><p class="lead">Light / Dark / System and the green fill of kept cells. For the whole app on this computer.</p></section>
+<section id="p-tpl" class="hide"><h2>Templates</h2><p class="lead">New: template “NK / Treg” – Subject › Cell type › Marker, magnification off, classification folders on.</p></section>
+</main></div>
+
+<script>
+const S={
+ nk:{d:"N",name:"NK and Treg",target:"Cells",folders:["AG Javelle › NK","AG Javelle › Treg"],count:"5149 images",roles:["Subject","Cell type","Marker","Date","Image no."],example:"H NK 5mc 29.04.2026_002.tif, A Treg 5hmc FoxP3 11.03.2026_001.tif",cls:true,clscount:[1517,1766,639,1227],levels:["Subject","Cell type","Marker"],mag:false,lblcls:true},
+ c2c:{d:"C",name:"Pilot C2C12 ICC",target:"Nuclei",folders:["ICC_C2C12_Staining_Pictures"],count:"—",roles:["Subject","ignore","Image no."],example:"2026-08-27-C2C12_…_001.tif",cls:false,clscount:[0,0,0,0],levels:["Timepoint","Condition","Subject"],mag:true,lblcls:false}};
+let cur="nk";
+function render(){const s=S[cur];
+ sDot.textContent=s.d;sName.textContent=s.name;
+ document.querySelectorAll("[data-k]").forEach(e=>{const k=e.dataset.k;
+  if(k==="roles")e.innerHTML=s.roles.map(r=>`<span class="chip${r==="ignore"?" off":""}">${r}</span>`).join("");
+  else if(k==="levels")e.innerHTML=s.levels.concat(s.mag?["Magnification"]:[]).map((r,i)=>`${i?"›":""} <span class="chip">${r}</span>`).join(" ");
+  else if(k==="clscount"){const c=s.clscount;e.innerHTML=`<span class="pill inc">include ${c[0]}</span><span class="pill may">maybe ${c[1]}</span><span class="pill exc">exclude ${c[2]}</span><span class="pill" style="color:var(--muted)">none ${c[3]}</span>`}
+  else if(k==="folders")e.innerHTML=s.folders.map(f=>`<div>${f}</div>`).join("");
+  else e.textContent=s[k]??"";});
+ document.querySelectorAll("[data-sw]").forEach(b=>b.classList.toggle("on",!!s[b.dataset.sw]));
+ document.querySelectorAll(".cls-on").forEach(r=>r.classList.toggle("hide",!s.cls));
+ const L=s.lblcls&&s.cls, mag=s.mag?[["20×",2]]:[];
+ const rows=cur==="c2c"?[["2026-08-27",0,1],["Control",1,1],["Subject 1",2,1],...mag.map(m=>[m[0],3,1]),["…_001.tif",s.mag?4:3,0,"",true],["…_002.tif",s.mag?4:3,0,""]]
+  :[["Subject A",0,1],["Treg",1,1],["5hmc",2,1],...mag.map(m=>[m[0],3,1]),["…_001.tif",s.mag?4:3,0,"inc",true],["…_002.tif",s.mag?4:3,0,"may"],["…_005.tif",s.mag?4:3,0,"exc"],["5mc",2,1],["NK",1,1]];
+ tree.innerHTML=rows.map(([t,d,b,c,sel])=>`<div class="${sel?"sel":""}" style="padding-left:${6+d*14}px;${b?"font-weight:600":""}">${b?"⌄ ":"● "}${t}<span class="end">${!b&&sel?"☀︎":""}${L&&c?`<span class="pill ${c}">${{inc:"include",may:"maybe",exc:"exclude"}[c]}</span>`:""}</span></div>`).join("");}
+document.querySelectorAll("#studySeg button").forEach(b=>b.onclick=()=>{cur=b.dataset.s;document.querySelectorAll("#studySeg button").forEach(x=>x.classList.toggle("on",x===b));render()});
+document.querySelectorAll("#modeSeg button").forEach(b=>b.onclick=()=>{document.body.classList.toggle("dark",b.dataset.m==="dark");document.querySelectorAll("#modeSeg button").forEach(x=>x.classList.toggle("on",x===b))});
+document.querySelectorAll("[data-sw]").forEach(b=>b.onclick=()=>{S[cur][b.dataset.sw]=!S[cur][b.dataset.sw];render()});
+document.querySelectorAll("nav a").forEach(a=>a.onclick=()=>{document.querySelectorAll("nav a").forEach(x=>x.classList.toggle("on",x===a));document.querySelectorAll("main section").forEach(s=>s.classList.toggle("hide",s.id!=="p-"+a.dataset.p))});
+render();
+</script></body></html>

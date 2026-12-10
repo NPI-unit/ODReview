@@ -29,6 +29,8 @@ I0_RELATIVE = "relativ"
 I0_LOCAL = "lokal"              # the fields of a cell must agree within ± i0_rel_pct
 I0_PER_CELL = "zelle"           # stored values (German, like the rest)
 I0_PER_IMAGE = "bild"
+OD_GREY = "grau"                # main OD: grey value, as the Fiji macro
+OD_DAB = "dab"                  # main OD: DAB share after colour unmixing, I₀ from the ring
 
 
 @dataclass
@@ -38,6 +40,7 @@ class Settings:
     # Fiji-conform measurement (the method section): grey value, I₀ per cell
     # from random background fields next to it, OD of the mean.
     gray_mode: str = GRAY_MEAN
+    main_od: str = OD_GREY          # what the "od" column and the review show
     i0_scope: str = I0_PER_CELL     # "zelle": fields next to each cell; "bild": one set of
                                     # fields per image, far from every cell, used for all its cells
     i0_fields: int = 3              # background fields per cell (or per image) …
@@ -51,9 +54,11 @@ class Settings:
     i0_min: float = 210.0           # I₀ outside [min, max] → cell excluded
     i0_max: float = 220.0
     i0_rel_pct: float = 3.0
+    edge_margin: int = 5            # nuclei this close to the image edge (px) are cut off: excluded, not reviewed
     min_cell_area: int = 0          # smaller Cellpose objects are dropped (0 = keep all)
     max_cell_area: int = 0          # larger ones too (0 = no limit); nuclei: whole cells, clumps
     pos_threshold: float = 0.0      # OD above this = "positive" (0 = no positive/negative call)
+    class_schema: dict | None = None  # classes by OD bound (nkreview/classes.py); None = pos_neg from pos_threshold
     od_high: float = 0.3            # report the share of pixels above this OD
     debris_h: float = 0.0           # flag "Debris?" if H-channel OD ≥ this (0 = off)
     method: str = METHOD_HYBRID
@@ -69,6 +74,7 @@ class Settings:
     # Per objective (from the file's XMP, '20×'): {"count": bool, "segment": bool}.
     # Missing = counted and segmented. Pilot: 20× counts, 10× off, 2.5× is an overview.
     objectives: dict = field(default_factory=dict)
+    classify_folders: bool = False  # Yes/Maybe/No folders give each image a start class (NK/Treg)
 
     @classmethod
     def from_dict(cls, d: dict) -> "Settings":
@@ -100,13 +106,27 @@ class Review:
     reviewed: bool = False
     i0_fields: dict = field(default_factory=dict)       # "cid" -> [[x, y], …] set by hand
     i0_seed: dict = field(default_factory=dict)         # "cid" -> n (re-drawn n times)
+    # Fields placed automatically, kept from the first computation on, so drawing another
+    # cell does not move them (an I₀ shift of 6 grey values moved every OD by ~0.013).
+    # i0_auto_key: the settings they were placed under; other settings place them anew.
+    i0_auto: dict = field(default_factory=dict)         # "cid" / "image" -> [[x, y], …]
+    i0_auto_key: str = ""
     display: dict | None = None                         # brightness/contrast/gamma, view only
     confirmed: list = field(default_factory=list)       # cell ids the reviewer confirmed (C)
+    # Review mode (nkreview/review): "cid" -> {value, by, at, changed_from}; value is a class
+    # key, "not_nucleus" or "unsure". confirmed/discarded above stay what analysis reads.
+    decisions: dict = field(default_factory=dict)
+    # Round 2: pale nuclei the two-stage detector found next to the cells, as
+    # {"poly", "src", "p", "state"}; state: "" open, "approved" (now a drawn cell),
+    # "rejected", "unsure". None = not searched yet.
+    proposals: list | None = None
     # Remarks for discussion, as in ErysReview: cell id (str) -> text, and one for the
     # image. Review file only, deliberately not exported (export files get shared).
     notes: dict = field(default_factory=dict)
     note: str = ""
     marks: list = field(default_factory=list)           # comment circles: {"x", "y", "r", "text"}, image px
+    classification: str = ""                         # include / maybe / exclude set in the review; '' = start value
+    workflow: str = ""                                  # Pipeline.fingerprint() it was made with; "" = unknown
     counted: bool | None = None                         # E: counts toward the results; None = objective default
 
     @staticmethod
@@ -124,6 +144,26 @@ class Review:
 
     def save(self, folder: Path, image: Path) -> None:
         _write_json(self.path(folder, image), asdict(self))
+
+
+def move_image(folder: Path, image: Path, new_folder: Path, new_image: Path) -> None:
+    """Move an image with its review and segmentation (cached under its old path) to
+    new_image inside new_folder. Refuses to overwrite."""
+    import shutil
+    folder, image, new_folder, new_image = map(Path, (folder, image, new_folder, new_image))
+    if new_image.exists():
+        raise FileExistsError(f"{new_image} already exists")
+    stem = lambda f, im: "__".join(im.relative_to(f).with_suffix("").parts)
+    old, new = stem(folder, image), stem(new_folder, new_image)
+    pairs = [(cache_dir(folder) / f"{old}{suf}", cache_dir(new_folder) / f"{new}{suf}")
+             for suf in ("_review.json", "_cellpose.npz", "_cellpose.json", "_contrast.jpg", "_pale.json")]
+    if any(dst.exists() for src, dst in pairs if src.exists()):
+        raise FileExistsError(f"{new_image.name}: its review already exists in {new_folder}")
+    new_image.parent.mkdir(parents=True, exist_ok=True)
+    shutil.move(str(image), str(new_image))
+    for src, dst in pairs:
+        if src.exists():
+            shutil.move(str(src), str(dst))
 
 
 def list_images(folder: Path) -> list[Path]:

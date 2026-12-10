@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import json
 import sys
 import tempfile
 from pathlib import Path
@@ -199,6 +200,28 @@ def test_i0_fields_reproducible_redraw_and_manual():
         assert res.rows[0]["i0"] == 212.0
 
 
+def test_drawing_a_cell_keeps_the_i0_fields_and_the_od():
+    """Research R8: a drawn cell must not move the automatically placed I₀ fields
+    (it changes the free background, which used to re-place them)."""
+    from nkreview.state import I0_PER_IMAGE
+    img = _gray_scene() + np.linspace(-6, 6, 400, dtype=np.float32)[None, :, None]  # uneven light
+    poly = [[0, 0], [399, 0], [399, 90], [0, 90]]          # covers a third of the background
+    with tempfile.TemporaryDirectory() as d:
+        folder = Path(d); image = folder / "a.tif"; image.touch()
+        for scope in ("zelle", I0_PER_IMAGE):
+            s = Settings(method="threshold", i0_scope=scope)
+            rv = Review()
+            a = analyze(folder, image, img, s, rv)
+            assert a.pins_changed and rv.i0_auto
+            rv.manual.append(poly)
+            b = analyze(folder, image, img, s, rv)
+            assert b.cells[1].fields == a.cells[1].fields and b.rows[0]["od"] == a.rows[0]["od"]
+            fresh = analyze(folder, image, img, s, Review(manual=[poly]))
+            assert fresh.cells[1].fields != a.cells[1].fields      # without pins they would move
+            c = analyze(folder, image, img, Settings(method="threshold", i0_scope=scope, i0_fields=4), rv)
+            assert c.pins_changed and len(c.cells[1].fields) == 4  # other settings: placed anew
+
+
 def test_weighted_gray():
     from nkreview.measure import gray_image
     img = np.zeros((1, 1, 3), np.float32); img[0, 0] = (100, 200, 50)
@@ -255,6 +278,32 @@ def test_study_images_groups_and_summary():
         expect = cells[cells.subject == "A"].od.mean()
         assert a.n_cells == 2 and abs(a.od_mean - expect) < 1e-3 and a.group == "Intervention"
         assert list(summ.subject) == ["A"] and sorted(cells.confirmed) == [False, True, True]
+        assert summ.n_pale.iloc[0] == 0 and summ.n_drawn.iloc[0] == 0
+        ims = pd.read_csv(info["folder"] / "images.csv")        # one row per image, B with zero confirmed
+        assert len(ims) == 3 and sorted(ims.n_confirmed) == [0, 1, 1] and ims[ims.subject == "B"].n_confirmed.iloc[0] == 0
+
+
+def test_decisions_and_count_image_only_confirmed():
+    from nkreview.analysis import STATUS_KEPT, count_image, decision_of
+    k, ex = STATUS_KEPT, "excluded"
+    assert decision_of(k, 1, {1}, set(), set()) == "confirmed"
+    assert decision_of(k, 1, {1}, {1}, set()) == "not_nucleus"       # discarded wins
+    assert decision_of(k, 2, set(), set(), {2}) == "unsure"
+    assert decision_of(k, 3, set(), set(), set()) == "open"
+    assert decision_of(ex, 4, {4}, set(), set()) == "excluded"
+    rows = [{"decision": "confirmed", "origin": "model", "od": 0.2, "positive": True},
+            {"decision": "confirmed", "origin": "pale", "od": 0.4, "positive": False},
+            {"decision": "confirmed", "origin": "drawn", "od": 0.6, "positive": True},
+            {"decision": "open", "origin": "pale", "od": 9.0, "positive": True},
+            {"decision": "unsure", "origin": "drawn", "od": 9.0, "positive": True},
+            {"decision": "not_nucleus", "origin": "model", "od": 9.0, "positive": True},
+            {"decision": "excluded", "origin": "model", "od": None, "positive": None}]
+    c = count_image(rows)
+    assert (c["n_confirmed"], c["n_open"], c["n_unsure"], c["n_not_nucleus"], c["n_excluded"]) == (3, 1, 1, 1, 1)
+    assert (c["n_pale"], c["n_drawn"]) == (1, 1) and c["od_mean"] == 0.4
+    assert c["n_positive"] == 2 and abs(c["share_positive"] - 0.6667) < 1e-4
+    z = count_image(rows[3:])                                        # nothing confirmed: zeros, no OD
+    assert z["n_confirmed"] == z["n_pale"] == z["n_drawn"] == 0 and z["od_mean"] is None
 
 
 def test_relative_i0_check_follows_each_image():
@@ -301,7 +350,12 @@ def test_max_area_drops_whole_cells():
 def test_nucleus_target_uses_instanseg_with_magnification_preset():
     from nkreview.study import MAG_LOW, Study, TARGET_CELL, TARGET_NUCLEUS
     st = Study(name="x", target=TARGET_NUCLEUS)
-    st.apply_target(MAG_LOW)
+    old = segment.ft_available
+    segment.ft_available = lambda: False          # no fine-tuned model on this computer
+    try:
+        st.apply_target(MAG_LOW)
+    finally:
+        segment.ft_available = old
     s = st.settings
     assert s.cellpose.model == segment.MODEL_INSTANSEG and s.method == segment.METHOD_CELLPOSE
     assert (s.cellpose.pixel_size, s.min_cell_area, s.max_cell_area) == (0.45, 100, 1500)
@@ -310,6 +364,23 @@ def test_nucleus_target_uses_instanseg_with_magnification_preset():
     st.apply_target()
     assert s.cellpose.model == "cpsam" and s.cellpose.pixel_size == 0 and s.max_cell_area == 0
     assert s.i0_check == "absolut"
+
+
+def test_nucleus_target_prefers_fine_tuned_model_and_runs_it():
+    from nkreview.detection import proposers
+    from nkreview.study import Study, TARGET_NUCLEUS
+    old_av, old_ft = segment.ft_available, proposers.nuclei_ft
+    seen = []
+    segment.ft_available = lambda: True
+    proposers.nuclei_ft = lambda img: seen.append(img.shape) or np.ones(img.shape[:2], np.int32)
+    try:
+        st = Study(name="x", target=TARGET_NUCLEUS)
+        st.apply_target()
+        assert st.settings.cellpose.model == segment.MODEL_FT
+        out = segment.run_cellpose(np.zeros((8, 8, 3), np.uint8), st.settings.cellpose)
+        assert seen == [(8, 8, 3)] and out.sum() == 64
+    finally:
+        segment.ft_available, proposers.nuclei_ft = old_av, old_ft
 
 
 def test_run_cellpose_hands_nuclei_to_instanseg():
@@ -530,16 +601,50 @@ def test_polygon_mask():
     assert 800 < m.sum() < 1000
 
 
-if __name__ == "__main__":
-    fails = 0
-    for name, fn in list(globals().items()):
-        if name.startswith("test_") and callable(fn):
-            try:
-                fn(); print(f"ok    {name}")
-            except Exception as e:  # noqa: BLE001
-                fails += 1; print(f"FAIL  {name}: {type(e).__name__}: {e}")
-    sys.exit(1 if fails else 0)
 
+def test_folder_class():
+    from nkreview.study import folder_class
+    root = Path("/r")
+    assert folder_class(Path("/r/A/Yes/x.tif"), root) == "include"
+    assert folder_class(Path("/r/MAYBE/sub/x.tif"), root) == "maybe"
+    assert folder_class(Path("/r/no/x.tif"), root) == "exclude"
+    assert folder_class(Path("/r/questionable/x.tif"), root) == ""
+    assert folder_class(Path("/No/r/x.tif"), Path("/No/r")) == ""      # above the root does not count
+
+
+def test_image_class_and_counted():
+    from nkreview.state import Review, Settings
+    from nkreview.study import ImageInfo, image_class, is_counted
+    info = ImageInfo(Path("/r/A/No/x.tif"), Path("/r"), {})
+    off, on = Settings(), Settings(classify_folders=True)
+    assert image_class(info, Review(), off) == ""                    # C2C12: feature off, nothing changes
+    assert image_class(info, Review(), on) == "exclude" and not is_counted(info, Review(), on)
+    assert image_class(info, Review(classification="include"), on) == "include"   # the review wins
+    assert is_counted(info, Review(counted=True), on)                # E still overrides
+
+
+def test_language_switch_and_fallback():
+    import json as _json
+    from nkreview import i18n
+    with tempfile.TemporaryDirectory() as d:
+        orig = i18n._file
+        i18n._file = lambda: Path(d) / "app.json"
+        try:
+            (Path(d) / "app.json").write_text(_json.dumps({"study": "x.json"}), "utf-8")
+            i18n._current = None
+            assert i18n.language() == "en" and i18n.tr("Images") == "Images"
+            i18n.set_language("de")
+            assert i18n.tr("Images") == "Bilder" and i18n.tr("{n} images", n=3) == "3 Bilder"
+            assert i18n.tr("Not translated yet") == "Not translated yet"       # falls back to English
+            assert _json.loads((Path(d) / "app.json").read_text("utf-8"))["study"] == "x.json"   # rest kept
+            i18n._current = None
+            assert i18n.language() == "de"
+            # every German entry keeps the placeholders of its English text
+            import re
+            for en, de in i18n.DE.items():
+                assert set(re.findall(r"{\w+}", en)) == set(re.findall(r"{\w+}", de)), en
+        finally:
+            i18n._file = orig; i18n._current = None
 
 def test_pixel_size_follows_the_objective_in_the_xmp():
     import tifffile
@@ -659,3 +764,152 @@ def test_default_studies_are_seeded_once():
         (d / "Pilot_C2C12_ICC.json").unlink()               # deleted by the user …
         _seed_default_studies(d)
         assert not (d / "Pilot_C2C12_ICC.json").exists()   # … stays deleted
+
+
+def test_dab_od_ignores_foxp3_and_grey_does_not():
+    """A cell with DAB 0.2 + FoxP3 0.3 on a background of FoxP3 speckle: the DAB main OD
+    reads 0.2 (ring-median I₀, speckle ignored), the FoxP3 share lands in its own column."""
+    from nkreview.state import OD_DAB
+    vec = [list(r) for r in odm.STAIN_PRESETS[odm.FOXP3_PRESET]]
+    fox, dab = odm.stain_matrix(vec)[0], odm.stain_matrix(vec)[odm.DAB]
+    img = np.tile(I0, (300, 400, 1)).astype(np.float64)
+    yy, xx = np.mgrid[:300, :400]
+    img[(yy % 10 < 3) & (xx % 10 < 3)] = I0 * 10 ** (-0.15 * fox)             # 9 % speckle
+    img[(yy - 150) ** 2 + (xx - 200) ** 2 <= 30 ** 2] = I0 * 10 ** (-(0.2 * dab + 0.3 * fox))
+    with tempfile.TemporaryDirectory() as d:
+        folder = Path(d); image = folder / "a.tif"; image.touch()
+        kw = dict(method="threshold", threshold=0.08, stain_preset=odm.FOXP3_PRESET, stain_vectors=vec)
+        r = analyze(folder, image, img.astype(np.float32), Settings(main_od=OD_DAB, **kw), Review()).rows
+        assert len(r) == 1 and r[0]["status"] == "kept"
+        true = np.pi * 30 ** 2 / r[0]["area_px"]      # the contour takes a rim of background along
+        assert abs(r[0]["od"] - 0.2 * true) < 0.005 and r[0]["od"] == r[0]["od_dab"]
+        assert abs(r[0]["od_foxp3"] - 0.3 * true) < 0.005 and abs(r[0]["od_rest"]) < 0.005
+        assert r[0]["od_grey"] > 1.2 * r[0]["od"]       # grey counts the FoxP3 as well
+        assert abs(r[0]["speckle_dab"]) < 0.01 and r[0]["too_dark"] is False
+        g = analyze(folder, image, img.astype(np.float32), Settings(**kw), Review()).rows[0]
+        assert g["od"] == g["od_grey"] and g["od_dab"] == r[0]["od_dab"]      # switch changes "od" only
+        h = analyze(folder, image, img.astype(np.float32), Settings(method="threshold"), Review()).rows[0]
+        assert "od_foxp3" not in h and "od_blue" in h
+
+
+def test_class_rule_and_templates():
+    from nkreview.classes import classify_od, effective_schema, template
+    p = template("pos_neg", 0.2)
+    assert [c["key"] for c in p["classes"]] == ["negative", "positive"]
+    assert classify_od(0.2, p) == "positive" and classify_od(0.1999, p) == "negative"   # at the bound: reached
+    assert classify_od(None, p) is None and classify_od(0.1, None) is None
+    k = template("ki67_4")
+    assert [c["key"] for c in k["classes"]] == ["negative", "weak", "moderate", "strong"]
+    assert [classify_od(v, k) for v in (-0.5, 0.15, 0.2, 9)] == ["negative", "weak", "moderate", "strong"]
+    k["classes"][0]["od_min"] = 0.0
+    assert classify_od(-0.01, k) is None                      # below the lowest bound
+    assert effective_schema(Settings()) is None
+    assert effective_schema(Settings(pos_threshold=0.3))["classes"][1]["od_min"] == 0.3
+    assert effective_schema(Settings(class_schema=k, pos_threshold=0.3)) is k
+
+
+def test_class_column_counts_and_legacy_study():
+    from nkreview.analysis import count_image
+    from nkreview.classes import template
+    from nkreview.export import summarize
+    from nkreview.study import Study
+    with tempfile.TemporaryDirectory() as d:
+        folder = Path(d); image = folder / "a.tif"; image.touch()
+        img = _gray_scene(bg=216, cell_gray=150)
+        cp = np.zeros(img.shape[:2], np.int32)
+        yy, xx = np.mgrid[:300, :400]
+        cp[(yy - 150) ** 2 + (xx - 200) ** 2 <= 40 ** 2] = 1
+        s = Settings(method="cellpose", pos_threshold=0.1)             # legacy: no class_schema
+        r = analyze(folder, image, img, s, Review(), cp=cp).rows[0]
+        assert r["positive"] is True and r["class"] == "positive" and r["class_source"] == "rule"
+        s.pos_threshold = 0.5
+        r = analyze(folder, image, img, s, Review(), cp=cp).rows[0]
+        assert r["positive"] is False and r["class"] == "negative"
+        s.pos_threshold = 0
+        assert analyze(folder, image, img, s, Review(), cp=cp).rows[0]["class"] is None
+    sch = template("ki67_4")
+    keys = ("negative", "weak", "moderate", "strong")
+    rows = [{"decision": d, "class": c, "od": 0.1, "status": "kept", "confirmed": d == "confirmed", "subject": "A",
+             "group": "g", "timepoint": "t", "cell_type": "c", "marker": "m", "image": "i"}
+            for d, c in (("confirmed", "weak"), ("confirmed", "weak"), ("confirmed", "strong"), ("open", "weak"))]
+    c = count_image(rows, sch)
+    assert [c[f"n_{k}"] for k in keys] == [0, 2, 0, 1]
+    assert [k for k in c if k[2:] in keys] == [f"n_{k}" for k in keys]
+    assert "n_weak" not in count_image(rows)
+    [sm] = summarize(rows, sch)
+    assert sm["n_weak"] == 2 and sm["share_weak"] == 0.6667 and sm["n_strong"] == 1 and sm["share_moderate"] == 0.0
+    st = Study.from_dict({"name": "old", "settings": {"pos_threshold": 0.2}})      # old file: no schema key
+    assert st.settings.class_schema is None
+    st = Study.from_dict({"name": "n", "settings": {"class_schema": sch}})
+    assert st.settings.class_schema == sch
+
+
+
+def test_segmentation_prepares_contrast_and_pale_so_opening_computes_nothing():
+    from nkreview.qt import worker as wk
+    from nkreview.state import Settings
+    with tempfile.TemporaryDirectory() as d:
+        folder = Path(d); image = folder / "a.tif"; image.write_bytes(b"x")
+        p = segment.CellposeParams()
+        img = np.full((40, 40, 3), 200, np.uint8)
+        old = (wk.load_image, wk.cellpose_for_image, wk.save_contrast)
+        real_save = segment.save_contrast
+        calls = []
+        wk.load_image = lambda path: img
+
+        def fake_cp(folder_, image_, img_, p_, force=False, stain_vectors=None):
+            calls.append("cp")
+            npz, meta = segment._cp_paths(folder_, image_)
+            np.savez_compressed(npz, masks=np.zeros((40, 40), np.uint16))
+            meta.write_text(json.dumps(segment.asdict(segment.params_for_image(image_, p_))), "utf-8")
+            return np.zeros((40, 40), np.int32)
+        wk.cellpose_for_image = fake_cp
+        wk.save_contrast = lambda f, i, im: (calls.append("contrast"),
+                                             real_save(f, i, im))
+        import nkreview.review.pale as pm
+        old_find = pm.find
+        pm.find = lambda *a: calls.append("pale") or [{"poly": [[1, 1], [2, 2], [1, 2]], "state": None}]
+        try:
+            w = wk.CellposeWorker.__new__(wk.CellposeWorker)
+            w.stain_vectors, w.settings = None, Settings()
+            assert not segment.is_prepared(folder, image, p, True)
+            w._prepare(folder, image, p, False, True)
+            assert calls == ["cp", "contrast", "pale"] and segment.is_prepared(folder, image, p, True)
+            assert segment.cached_contrast(folder, image).shape == (40, 40, 3)
+            assert segment.cached_pale(folder, image)[0]["poly"][0] == [1, 1]
+            calls.clear(); w._prepare(folder, image, p, False, True)
+            assert calls == ["cp"], "prepared once: nothing is searched again"
+        finally:
+            wk.load_image, wk.cellpose_for_image, wk.save_contrast = old
+            pm.find = old_find
+
+
+
+def test_progress_is_remembered_per_study():
+    from nkreview import study as stm
+    with tempfile.TemporaryDirectory() as d:
+        old = stm._progress_file
+        stm._progress_file = lambda: Path(d) / "progress.json"
+        try:
+            assert stm.load_progress("a.json") is None
+            stm.save_progress("a.json", 3, 10); stm.save_progress("b.json", 0, 5)
+            assert stm.load_progress("a.json") == (3, 10) and stm.load_progress("b.json") == (0, 5)
+        finally:
+            stm._progress_file = old
+
+
+
+def test_dropped_images_link_or_copy():
+    from nkreview import dropin
+    dropin._selftest()
+
+
+if __name__ == "__main__":
+    fails = 0
+    for name, fn in list(globals().items()):
+        if name.startswith("test_") and callable(fn):
+            try:
+                fn(); print(f"ok    {name}")
+            except Exception as e:  # noqa: BLE001
+                fails += 1; print(f"FAIL  {name}: {type(e).__name__}: {e}")
+    sys.exit(1 if fails else 0)

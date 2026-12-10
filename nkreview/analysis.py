@@ -4,9 +4,10 @@ Cellpose is the only slow step and is cached; everything here runs in well
 under a second per image, so it is simply recomputed whenever the user changes
 something (threshold, method, a discarded or drawn cell, an I₀ field).
 
-Main value per cell is the Fiji-conform grey OD (see measure.py). The DAB OD
-from colour deconvolution, the total RGB OD and a ring-I₀ control are extra
-columns.
+Main value per cell is the Fiji-conform grey OD (see measure.py), or — when the
+study says so — the DAB share after colour unmixing, against the I₀ of a ring
+around the cell. Both are always exported; the total RGB OD and a ring-I₀
+control are extra columns.
 """
 
 from __future__ import annotations
@@ -18,12 +19,13 @@ import numpy as np
 from scipy import ndimage as ndi
 
 from . import od as odm
+from .classes import class_keys, classify_od, effective_schema
 from .measure import CellMeasure, PROFILE_RINGS, _seed, gray_image, measure_cell, place_image_fields
 from .segment import (
     METHOD_CELLPOSE, METHOD_HYBRID, METHOD_THRESHOLD, cached_cellpose, params_for_image, polygon_mask,
     refine_hybrid, threshold_segment,
 )
-from .state import I0_LOCAL, I0_PER_IMAGE, I0_RELATIVE, MANUAL_ID_BASE, Review, Settings
+from .state import I0_LOCAL, I0_PER_IMAGE, I0_RELATIVE, MANUAL_ID_BASE, OD_DAB, Review, Settings
 
 IMAGE_KEY = "image"     # Review.i0_fields / i0_seed key of the per-image fields
 
@@ -43,6 +45,7 @@ class ImageResult:
     gray: np.ndarray                    # HxW grey value as the method defines it
     rows: list[dict] = field(default_factory=list)   # every cell, with its status
     image_fields: list | None = None    # I₀ per image: the image's fields (else None)
+    pins_changed: bool = False          # rv.i0_auto changed: the caller should save the review
     cells: dict[int, CellMeasure] = field(default_factory=dict)
     note: str = ""
 
@@ -99,6 +102,37 @@ def area_limits(s: Settings, image: Path) -> tuple[float, float]:
     return s.min_cell_area * k, s.max_cell_area * k
 
 
+DECISIONS = ("confirmed", "not_nucleus", "unsure", "open", "excluded")
+
+
+def decision_of(status: str, cid: int, confirmed: set, discarded: set, unsure: set) -> str:
+    """The reviewer's verdict on one cell, as counted: only "confirmed" enters counts and means."""
+    if cid in discarded:
+        return "not_nucleus"
+    if status != STATUS_KEPT:
+        return "excluded"           # image edge, no background: never reviewed
+    if cid in confirmed:
+        return "confirmed"
+    return "unsure" if cid in unsure else "open"
+
+
+def count_image(rows: list[dict], schema: dict | None = None) -> dict:
+    """Counts of one image (FR-012): confirmed nuclei, by origin, and what is left; OD and
+    positive share over the confirmed ones only; n_<class> per class of `schema`."""
+    c = {f"n_{d}": sum(r.get("decision") == d for r in rows) for d in DECISIONS}
+    ok = [r for r in rows if r.get("decision") == "confirmed"]
+    c["n_pale"] = sum(r.get("origin") == "pale" for r in ok)
+    c["n_drawn"] = sum(r.get("origin") == "drawn" for r in ok)
+    od = [r["od"] for r in ok if r.get("od") is not None]
+    pos = [r["positive"] for r in ok if r.get("positive") is not None]
+    c["od_mean"] = round(float(np.mean(od)), 4) if od else None
+    c["n_positive"] = sum(pos) if pos else None
+    c["share_positive"] = round(sum(pos) / len(pos), 4) if pos else None
+    for k in class_keys(schema):
+        c[f"n_{k}"] = sum(r.get("class") == k for r in ok)
+    return c
+
+
 def field_spread(means: list) -> float | None:
     """Largest deviation of one I₀ field from the fields' mean, in % (None below 2 fields)."""
     if len(means) < 2:
@@ -112,13 +146,14 @@ def _r(v, n=4):
 
 
 def analyze(folder: Path, image: Path, img: np.ndarray, s: Settings, rv: Review,
-            cp: np.ndarray | None = None) -> ImageResult:
+            cp: np.ndarray | None = None, limits: tuple | None = None) -> ImageResult:
+    """`limits`: kept nucleus area in px from an Objective step; None = area_limits()."""
     if cp is None:
         cp = cached_cellpose(folder, image, s.cellpose)
     method = rv.method or s.method
     thr = float(rv.threshold if rv.threshold is not None else s.threshold)
     labels, used, bg, tod_s, note = _contours(img, s, rv, cp, method, thr)
-    lo, hi = area_limits(s, image)
+    lo, hi = limits if limits is not None else area_limits(s, image)
     if (lo > 0 or hi > 0) and labels.max():
         # Cellpose finds specks (debris, noise) far smaller than any nucleus
         sizes = np.bincount(labels.ravel())
@@ -145,10 +180,37 @@ def analyze(folder: Path, image: Path, img: np.ndarray, s: Settings, rv: Review,
     H, W = labels.shape
     discarded = set(int(v) for v in rv.discarded)
     confirmed = set(int(v) for v in rv.confirmed)
+    unsure = {int(k) for k, d in rv.decisions.items() if k.isdigit() and d.get("value") == "unsure"}
+    from_pale = {int(p["cell"]) for p in (rv.proposals or []) if p.get("state") == "approved" and p.get("cell") is not None}
+    margin = max(int(getattr(s, "edge_margin", 0) or 0), 0)
     i0_img = np.asarray(bg.i0)
+    by_dab = s.main_od == OD_DAB
+    foxp3 = s.stain_preset == odm.FOXP3_PRESET
+    inv = np.linalg.inv(odm.stain_matrix(s.stain_vectors))
+    schema = effective_schema(s)
+    speckle_dab = None
+    if foxp3:
+        # Control: background speckle is FoxP3 chromogen without DAB, so its DAB share must be ~0.
+        sp = ~ndi.binary_dilation(labels > 0, iterations=40) & (tod > 0.04)
+        if sp.mean() >= 0.005:
+            speckle_dab = float(stains[..., odm.DAB][sp].mean())
+    # Automatically placed fields stay where they were first placed (research R8); new
+    # settings that move contours or fields place them anew. Drawn cells are not part of it.
+    key = repr((used, thr, lo, hi, s.cellpose, s.i0_scope, s.i0_fields, s.i0_field_size,
+                s.i0_ring_inner, s.i0_ring_outer))
+    if rv.i0_auto_key != key:
+        res.pins_changed = bool(rv.i0_auto) or rv.i0_auto_key != ""
+        rv.i0_auto, rv.i0_auto_key = {}, key
+
+    def _pin(k: str, fields: list) -> None:
+        if k not in rv.i0_fields and rv.i0_auto.get(k) != fields:
+            rv.i0_auto[k] = [list(p) for p in fields]
+            res.pins_changed = True
+
     if s.i0_scope == I0_PER_IMAGE:
-        res.image_fields = rv.i0_fields.get(IMAGE_KEY) or place_image_fields(
-            free, s, _seed(image.name, 0, int(rv.i0_seed.get(IMAGE_KEY, 0))))
+        res.image_fields = (rv.i0_fields.get(IMAGE_KEY) or rv.i0_auto.get(IMAGE_KEY)
+                            or place_image_fields(free, s, _seed(image.name, 0, int(rv.i0_seed.get(IMAGE_KEY, 0)))))
+        _pin(IMAGE_KEY, res.image_fields)
     for idx, sl in enumerate(ndi.find_objects(labels), start=1):
         if sl is None:
             continue
@@ -158,9 +220,11 @@ def analyze(folder: Path, image: Path, img: np.ndarray, s: Settings, rv: Review,
         if n == 0:
             continue
         cm = measure_cell(gray, labels, cid, sl, background_ok, s, image.name,
-                          manual_fields=rv.i0_fields.get(str(cid)),
+                          manual_fields=rv.i0_fields.get(str(cid)) or rv.i0_auto.get(str(cid)),
                           redraw=int(rv.i0_seed.get(str(cid), 0)), image_fields=res.image_fields)
         res.cells[cid] = cm
+        if res.image_fields is None and cm.fields:
+            _pin(str(cid), cm.fields)
         dab = stains[sl][..., odm.DAB][m]
         h = stains[sl][..., 0][m]
         t = tod[sl][m]
@@ -175,8 +239,22 @@ def analyze(folder: Path, image: Path, img: np.ndarray, s: Settings, rv: Review,
             cm.i0_ok = dev is not None and abs(dev) <= s.i0_rel_pct
         elif s.i0_check == I0_LOCAL and cm.i0 is not None:
             cm.i0_ok = spread is None or spread <= s.i0_rel_pct      # one field: nothing to compare
+        # OD against the ring's I₀ instead of the image's: a shift per channel, and
+        # unmixing is linear. The ring median ignores speckle and follows the shading.
+        shift = np.zeros(3) if ring is None else np.log10(np.clip(ring, 1, None) / i0_img)
+        od_fox, od_dab, od_rest = np.array([h_mean, dab.mean(), stains[sl][..., 2][m].mean()]) + shift @ inv
+        od_blue = float(od[sl][..., 2][m].mean() + shift[2])
+        main = float(od_dab) if by_dab else cm.od
+        if by_dab:
+            cm.i0_ok = True                 # the field check belongs to the grey OD
+        near_edge = margin > 0 and (sl[0].start < margin or sl[1].start < margin
+                                     or H - sl[0].stop < margin or W - sl[1].stop < margin)
         if cid in discarded:
             status, reason = STATUS_DISCARDED, "by hand"
+        elif near_edge:                     # cut off by the image edge: its OD is not the whole nucleus
+            status, reason = STATUS_EXCLUDED, "image edge"
+        elif by_dab:
+            status, reason = STATUS_KEPT, ""
         elif cm.i0 is None:                 # no OD at all: nothing a reviewer could confirm
             status, reason = STATUS_EXCLUDED, "no background next to the cell"
         # A failed I₀ check is a warning, not an exclusion: the cell stays kept, is shown
@@ -201,19 +279,25 @@ def analyze(folder: Path, image: Path, img: np.ndarray, s: Settings, rv: Review,
             "has_note": bool(str(rv.notes.get(str(cid), "")).strip()),
             "i0_warning": status == STATUS_KEPT and not cm.i0_ok,
             "manual": manual,
+            "origin": "pale" if cid in from_pale else ("drawn" if manual else "model"),
+            "decision": decision_of(status, cid, confirmed, discarded, unsure),
             "contour": "manual" if manual else used,
             "area_px": n,
             "x": round(float(xs.mean() + sl[1].start), 1),
             "y": round(float(ys.mean() + sl[0].start), 1),
+            "edge": near_edge,
+            "unsure": cid in unsure and cid not in discarded and cid not in confirmed,
             "edge_cell": bool(sl[0].start == 0 or sl[1].start == 0 or sl[0].stop == H or sl[1].stop == W),
-            "od": _r(cm.od),
+            "od": _r(main),
             "i0": _r(cm.i0, 2),
             "i0_ok": cm.i0_ok,
             "i0_background": _r(i0_ref, 2),
             "i0_dev_pct": _r(dev, 2),
             "i0_field_spread_pct": _r(spread, 2),
-            "positive": (None if s.pos_threshold <= 0 or cm.od is None
-                        else bool(cm.od > s.pos_threshold)),
+            "positive": (None if s.pos_threshold <= 0 or main is None
+                        else bool(main > s.pos_threshold)),
+            "class": classify_od(main, schema),
+            "class_source": "rule",     # later: "reviewer" once a class is set by hand
             "mean_gray": _r(cm.mean_gray, 2),
             "pixel_od_mean": _r(cm.pix_mean),
             "pixel_od_sd": _r(cm.pix_sd),
@@ -234,6 +318,17 @@ def analyze(folder: Path, image: Path, img: np.ndarray, s: Settings, rv: Review,
             "ring_i0_dev_pct": None if ring_dev is None else round(ring_dev, 2),
             "debris_suspect": bool(s.debris_h > 0 and h_mean >= s.debris_h),
             "threshold_od": thr,
+            "od_grey": _r(cm.od),
+            "od_dab": _r(od_dab),           # ring I₀; dab_od_mean above uses the image's I₀
+            "od_blue": _r(od_blue),         # blue channel alone: least FoxP3, needs no stain vector
         })
+        if foxp3:
+            row.update({
+                "od_foxp3": _r(od_fox),
+                "od_rest": _r(od_rest),     # neither stain: large = the vectors do not fit this cell
+                "speckle_dab": _r(speckle_dab),
+                # Beer–Lambert fails where hardly any light gets through
+                "too_dark": bool((od[sl][m].max(axis=-1) > 1.0).mean() > 0.05),
+            })
         res.rows.append(row)
     return res

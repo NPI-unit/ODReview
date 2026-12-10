@@ -13,9 +13,9 @@ from PySide6.QtWidgets import (
     QPushButton, QStackedWidget, QTreeWidget, QTreeWidgetItem, QTreeWidgetItemIterator, QVBoxLayout, QWidget,
 )
 
-from ..segment import has_cellpose_cache, image_pixel_size
+from ..segment import image_pixel_size, is_prepared
 from ..state import Review
-from ..study import ImageInfo, Study, is_counted, objective_rule
+from ..study import ImageInfo, Study, is_counted, objective_rule, pale_round
 
 ALL = "__all__"
 
@@ -27,7 +27,8 @@ class BatchDialog(QDialog):
         self.setAttribute(Qt.WA_DeleteOnClose)          # drops its worker connections with it
         self.study, self.images, self.worker = study, images, worker
         p = study.settings.cellpose
-        self.seg = {str(i.path): has_cellpose_cache(i.folder, i.path, p) for i in images}
+        pale = pale_round(study.pipeline)
+        self.seg = {str(i.path): is_prepared(i.folder, i.path, p, pale) for i in images}
         self.counted = {str(i.path): is_counted(i, Review.load(i.folder, i.path), study.settings) for i in images}
         self.allowed = {str(i.path): objective_rule(study.settings, i.objective)["segment"] for i in images}
         self.pages = QStackedWidget()
@@ -132,7 +133,7 @@ class BatchDialog(QDialog):
 
     def _update_count(self) -> None:
         n, todo = len(self.chosen()), len(self._todo())
-        self.count_label.setText(f"{n} selected · {todo} to segment" + ("" if todo == n else f" · {n - todo} already done"))
+        self.count_label.setText(f"{n} selected, {todo} to segment" + ("" if todo == n else f", {n - todo} already done"))
         self.start_btn.setEnabled(todo > 0)
 
     # ── run ─────────────────────────────────────────────────
@@ -165,7 +166,7 @@ class BatchDialog(QDialog):
     def _colors(self) -> dict:
         from ..theme import palette
         from .app import _recall
-        P = palette(_recall("theme") or "system")
+        P = palette("system")
         return {"ok": P["state_finished"], "run": P["accent_primary"], "wait": P["fg_muted"], "fail": P["state_unsegmented"]}
 
     def _set_row(self, key: str, state: str, note: str) -> None:
@@ -173,7 +174,7 @@ class BatchDialog(QDialog):
         if it is None:
             return
         icon = {"ok": "✓", "run": "◐", "wait": "○", "fail": "✕"}[state]
-        it.setText(f"{icon}   {Path(key).name}    ·  {note}")
+        it.setText(f"{icon}   {Path(key).name}, {note}")
         it.setForeground(QColor(self._colors()[state]))
         if state == "run":
             self.run_list.scrollToItem(it)
@@ -187,6 +188,7 @@ class BatchDialog(QDialog):
         for k in todo:
             it = QListWidgetItem(""); self.run_list.addItem(it); self._rows[k] = it
             self._set_row(k, "wait", "waiting")
+        self.worker.settings, self.worker.pale = self.study.settings, pale_round(self.study.pipeline)
         self.worker.set_queue([(by_key[k].folder, by_key[k].path) for k in todo],
                               self.study.settings.cellpose, force=force)
         if not getattr(self, "_connected", False):
@@ -204,7 +206,7 @@ class BatchDialog(QDialog):
     def _on_started(self, path: str) -> None:
         if path in self._rows:
             px = image_pixel_size(Path(path))
-            self.now.setText(f"Now: {Path(path).name}" + (f" · InstanSeg at {px:.3f} µm/px" if px else ""))
+            self.now.setText(f"Now: {Path(path).name}" + (f", InstanSeg at {px:.3f} µm/px" if px else ""))
             self._set_row(path, "run", "segmenting …")
 
     def _on_finished(self, path: str) -> None:
@@ -248,7 +250,7 @@ class BatchDialog(QDialog):
             if it.text().startswith("○"):
                 self._set_row(k, "wait", "not started")
         self.total = self.n_done + (1 if any(it.text().startswith("◐") for it in self._rows.values()) else 0)
-        self.run_big.setText(f"Stopping · {self.n_done} done")
+        self.run_big.setText(f"Stopping, {self.n_done} done")
         self.stop_btn.setEnabled(False)
         self._progress()
 

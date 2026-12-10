@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ODReview – nucleus model draft</title>
+<style>
+/* colours: same tokens as settings-v2.html (style.py light/dark) */
+:root{--bg:#F2F4F7;--panel:#FFFFFF;--alt:#E8ECF2;--fg:#1A2233;--fg2:#5A6577;--muted:#616B7C;--line:#E3E7EE;--acc:#2161D9;--onacc:#FFFFFF;--ok:#1B7A4D;--warn:#975E0C}
+.dark{--bg:#232C3B;--panel:#1F2837;--alt:#2A3447;--fg:#E8ECF2;--fg2:#98A2B3;--muted:#969DAA;--line:#364152;--acc:#5B9CFF;--onacc:#1B2330;--ok:#4CC596;--warn:#F5A742}
+*{box-sizing:border-box}body{margin:0;font:13px/1.45 -apple-system,BlinkMacSystemFont,"SF Pro Text","Helvetica Neue",sans-serif;background:var(--bg);color:var(--fg)}
+.top{display:flex;gap:12px;align-items:center;padding:14px 20px;flex-wrap:wrap}
+.top h1{font-size:15px;margin:0 auto 0 0;font-weight:600}
+.seg{display:inline-flex;background:var(--alt);border-radius:8px;padding:2px}
+.seg button{border:0;background:transparent;color:var(--fg2);font:inherit;padding:5px 12px;border-radius:6px;cursor:pointer}
+.seg button.on{background:var(--panel);color:var(--fg);font-weight:600;box-shadow:0 0 0 1px var(--line)}
+.win{display:grid;grid-template-columns:210px minmax(0,1fr);margin:0 20px 20px;background:var(--panel);border:1px solid var(--line);border-radius:12px;overflow:hidden;min-height:600px}
+nav{background:var(--bg);border-right:1px solid var(--line);padding:12px 8px}
+nav .h{font-size:11px;color:var(--muted);padding:10px 8px 4px}
+nav a{display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:6px;color:var(--fg)}
+nav a.on{background:var(--alt);font-weight:600}
+nav a .warn{margin-left:auto;color:var(--warn);font-size:11px}
+main{padding:22px 28px;max-width:760px}
+main h2{font-size:20px;margin:0 0 4px;font-weight:700}
+.lead{color:var(--fg2);margin:0 0 18px}
+.t{font-size:11px;color:var(--muted);margin:0 0 6px 12px}
+.card{border:1px solid var(--line);border-radius:10px;background:var(--panel);margin-bottom:18px}
+.opt{display:flex;gap:12px;padding:12px 14px;cursor:pointer;align-items:flex-start}
+.opt+.opt{border-top:1px solid var(--line)}
+.radio{width:16px;height:16px;border-radius:50%;border:1.5px solid var(--muted);flex:none;margin-top:2px;position:relative}
+.opt.on .radio{border-color:var(--acc)}.opt.on .radio::after{content:"";position:absolute;inset:3px;border-radius:50%;background:var(--acc)}
+.opt .l{flex:1}.opt .n{font-weight:600}.opt .s{color:var(--fg2);font-size:12px;margin-top:2px}
+.pill{font-size:11px;padding:1px 7px;border-radius:9px;font-weight:600;margin-left:6px;color:var(--ok);background:color-mix(in srgb,var(--ok) 14%,var(--panel))}
+.bars{display:grid;grid-template-columns:auto 1fr auto;gap:4px 10px;align-items:center;font-size:12px;margin-top:8px;max-width:420px}
+.bar{height:8px;border-radius:4px;background:var(--alt);overflow:hidden}.bar i{display:block;height:100%;background:var(--acc)}
+.bar.p i{background:var(--ok)}
+.num{color:var(--fg2);font-variant-numeric:tabular-nums}
+.note{font-size:12px;color:var(--fg2);background:var(--bg);border-radius:8px;padding:10px 12px;border:1px solid var(--line);margin-bottom:14px}
+.banner{font-size:12px;color:var(--warn);background:color-mix(in srgb,var(--warn) 12%,var(--panel));border-radius:8px;padding:8px 12px}
+.ann{font-size:11px;color:var(--acc);border:1px dashed var(--acc);border-radius:6px;padding:6px 10px;margin:-8px 0 18px}
+</style></head><body>
+<div class="top"><h1>Nucleus model in the study settings (draft)</h1>
+ <span class="seg" id="modeSeg"><button class="on" data-m="light">Light</button><button data-m="dark">Dark</button></span></div>
+
+<div class="win">
+<nav>
+ <div class="h">Study</div><a>Images and names</a><a>Sidebar and labels</a>
+ <div class="h">Measurement</div>
+ <a class="on">Segmentation <span class="warn">needs new run</span></a>
+ <a>Stains and background I₀</a><a>Analysis</a>
+</nav>
+<main>
+ <h2>Segmentation</h2>
+ <p class="lead">What the contours are drawn around, and which model draws them.</p>
+
+ <div class="t">What is measured</div>
+ <div class="card">
+  <div class="opt"><span class="radio"></span><div class="l"><div class="n">Whole cell</div><div class="s">e.g. NK, Cellpose-SAM on the colour image</div></div></div>
+  <div class="opt on"><span class="radio"></span><div class="l"><div class="n">Nucleus</div><div class="s">e.g. C2C12 Ki67, debris flag on</div></div></div>
+ </div>
+
+ <div class="t">Nucleus model</div>
+ <div class="card" id="models">
+  <div class="opt on" data-k="ft"><span class="radio"></span><div class="l">
+   <div class="n">Trained on C2C12 Ki67<span class="pill">recommended</span></div>
+   <div class="s">Cellpose 3 nuclei, retrained on 14 confirmed images (20×). Finds pale nuclei far more often.</div>
+   <div class="bars">
+    <span>All nuclei</span><span class="bar"><i style="width:82.7%"></i></span><span class="num">205 of 248</span>
+    <span>Pale nuclei</span><span class="bar p"><i style="width:75%"></i></span><span class="num">30 of 40</span>
+    <span>Wrong proposals</span><span class="bar"><i style="width:31.9%;background:var(--muted)"></i></span><span class="num">79</span>
+   </div></div></div>
+  <div class="opt" data-k="inst"><span class="radio"></span><div class="l">
+   <div class="n">InstanSeg (general)</div>
+   <div class="s">Not trained for this stain. For other cell lines or stains.</div>
+   <div class="bars">
+    <span>All nuclei</span><span class="bar"><i style="width:62.1%"></i></span><span class="num">154 of 248</span>
+    <span>Pale nuclei</span><span class="bar p"><i style="width:5%"></i></span><span class="num">2 of 40</span>
+    <span>Wrong proposals</span><span class="bar"><i style="width:45.2%;background:var(--muted)"></i></span><span class="num">112</span>
+   </div></div></div>
+ </div>
+ <div class="ann">Note for the draft: the numbers are the reference test set (16 images the model never saw). Shown once, as a caption, not live.</div>
+
+ <div class="note" id="hint">Trained for 20× C2C12 Ki67 brightfield. On other stains or magnifications check a few images first.</div>
+ <div class="banner">⚠ Changes need a new run: File › Segmentation …</div>
+</main>
+</div>
+<script>
+document.querySelectorAll('#modeSeg button').forEach(b=>b.onclick=()=>{document.querySelectorAll('#modeSeg button').forEach(x=>x.classList.toggle('on',x===b));document.body.classList.toggle('dark',b.dataset.m==='dark')});
+document.querySelectorAll('#models .opt').forEach(o=>o.onclick=()=>{document.querySelectorAll('#models .opt').forEach(x=>x.classList.toggle('on',x===o));document.getElementById('hint').style.display=o.dataset.k==='ft'?'':'none'});
+</script>
+</body></html>

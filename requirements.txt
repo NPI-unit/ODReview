@@ -45,3 +45,6 @@ openpyxl>=3.1
 # the full PySide6 package adds ~900 MB of add-ons (WebEngine, 3D, …) the
 # app never uses.
 PySide6-Essentials>=6.8
+# Dockable panels (spec 002). Each release is built for exactly one PySide6 version, so update
+# both together; without it the app falls back to plain Qt docks.
+PySide6-QtAds

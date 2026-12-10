@@ -22,19 +22,25 @@ def _fmt(v, n=3) -> str:
     return "–" if v is None else f"{v:.{n}f}"
 
 
-STATUS_TEXT = {"kept": "counted · open", "confirmed": "confirmed", "warn": "I₀ warning · open",
+STATUS_TEXT = {"kept": "counted, open", "confirmed": "confirmed", "warn": "I₀ warning, open",
                "excluded": "excluded",
                "discarded": "discarded"}
 CONTOUR_TEXT = {"cellpose": "from the model", "hybrid": "hybrid (model + OD edge)",
                 "threshold": "OD threshold", "manual": "drawn by hand"}
-STATUS_COLORS = {"kept": ("#3D4450", "#EDEFF2"), "confirmed": ("#1B7A4D", "#E4F2EA"),
-                 "warn": ("#975E0C", "#F8EFDF"), "excluded": ("#975E0C", "#F8EFDF"),
-                 "discarded": ("#5A6577", "#EEF0F4")}
+_STATUS_TOKEN = {"kept": "fg_secondary", "confirmed": "state_finished", "warn": "accent_warn",
+                 "excluded": "accent_warn", "discarded": "fg_muted"}
+
+
+def status_colors(status: str) -> tuple[str, str]:
+    """Text and pill colour for a status, from the current theme's tokens."""
+    from .style import T, _mix
+    t = T(); fg = t[_STATUS_TOKEN[status]]
+    return fg, _mix(t["panel_bg"], fg, 0.14)
 
 
 def chip(text: str, status: str) -> str:
     """Rich-text pill in the status colours (same as the contours)."""
-    fg, bg = STATUS_COLORS[status]
+    fg, bg = status_colors(status)
     return f'<span style="color:{fg};background:{bg};">&nbsp;{text}&nbsp;</span>'
 
 
@@ -371,15 +377,15 @@ class CellPanel(QWidget):
             self.map.set_data(None, None); self.prof.set_data([]); self.hist.set_data(None, []); self.hist_sub.setText("")
             return
         self.title.setText(f"{self.noun} #{row['cell']}")
-        fg, bg = STATUS_COLORS[state_of(row)]
+        fg, bg = status_colors(state_of(row))
         self.badge.setText(STATUS_TEXT[state_of(row)])
-        self.note.setText(f"❝  {note}" if note else "No note · N or tool 4 adds one")
+        self.note.setText(f"❝  {note}" if note else "No note, N or tool 4 adds one")
         self.note.setStyleSheet("color:#6A4FC4;" if note else "color: gray;")
         self.badge.setStyleSheet(f"color:{fg};background:{bg};border-radius:9px;padding:2px 10px;font-weight:600;")
         self.od.setText(_fmt(row["od"]))
         contour = CONTOUR_TEXT.get(row["contour"], row["contour"])
-        self.c_pix.set(_fmt(row["pixel_od_mean"]), f"± {_fmt(row['pixel_od_sd'])} · median {_fmt(row['pixel_od_median'])}")
-        fields = " · ".join(f"{k + 1}: {_fmt(row.get(f'i0_field{k + 1}'), 1)}" for k in range(s.i0_fields)
+        self.c_pix.set(_fmt(row["pixel_od_mean"]), f"± {_fmt(row['pixel_od_sd'])}, median {_fmt(row['pixel_od_median'])}")
+        fields = ", ".join(f"{k + 1}: {_fmt(row.get(f'i0_field{k + 1}'), 1)}" for k in range(s.i0_fields)
                             if row.get(f"i0_field{k + 1}") is not None)
         self.c_i0.set(_fmt(row["i0"], 1), fields or "no background found")
         self.c_dab.set(_fmt(row["dab_od_mean"]), "deconvolution H-DAB")
@@ -390,7 +396,7 @@ class CellPanel(QWidget):
             if dev is None:
                 msg, fg, bg = "⚠  No free background in the image – I₀ cannot be checked – check the fields, then confirm (C) if they look right", "#975E0C", "#F8EFDF"
             else:
-                txt = (f"I₀ {_fmt(row['i0'], 1)} · free background {_fmt(ref, 1)} "
+                txt = (f"I₀ {_fmt(row['i0'], 1)}, free background {_fmt(ref, 1)} "
                        f"({dev:+.1f} %, allowed ± {s.i0_rel_pct:g} %)")
                 ok = row["i0_ok"]
                 msg = ("✓  " if ok else "⚠  ") + txt + ("" if ok else " – check the fields, then confirm (C) if they look right")
@@ -417,8 +423,8 @@ class CellPanel(QWidget):
             extra.append(f"{'positive' if row['positive'] else 'negative'} (cut-off OD {_fmt(s.pos_threshold)})")
         if row.get("debris_suspect"):
             extra.append("debris suspected (high H channel)")
-        self.sub.setText(("Discarded by you – not counted (X restores it) · " if row["status"] == "discarded" else "")
-                         + f"−log₁₀(mean grey value / I₀) · {row['area_px']} px · " + " · ".join(extra))
+        self.sub.setText(("Discarded by you – not counted (X restores it), " if row["status"] == "discarded" else "")
+                         + f"−log₁₀(mean grey value / I₀), {row['area_px']} px, " + ", ".join(extra))
         warn = fg == "#975E0C"
         self.i0_state.setText(msg if warn else "")
         self.i0_state.setStyleSheet(f"color:{fg};")
@@ -447,5 +453,5 @@ class CellPanel(QWidget):
                            [(row["od"], f"method {_fmt(row['od'])}", True),
                             (row["pixel_od_p95"], "p95", False)])
         share = row.get("share_od_above")
-        self.hist_sub.setText(f"p5 {_fmt(row['pixel_od_p5'])} · p95 {_fmt(row['pixel_od_p95'])}"
-                              + (f" · > {_fmt(s.od_high, 1)}: {share * 100:.1f} %" if share is not None else ""))
+        self.hist_sub.setText(f"p5 {_fmt(row['pixel_od_p5'])}, p95 {_fmt(row['pixel_od_p95'])}"
+                              + (f", > {_fmt(s.od_high, 1)}: {share * 100:.1f} %" if share is not None else ""))

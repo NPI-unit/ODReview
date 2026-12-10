@@ -33,6 +33,7 @@ pandas==3.0.3
 pillow==12.2.0
 pyparsing==3.3.2
 pyside6-essentials==6.11.2
+pyside6-qtads==5.1.1
 python-dateutil==2.9.0.post0
 requests==2.34.2
 roifile==2026.2.10

@@ -1,0 +1,18 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "ODReview Tauri demo",
+  "version": "0.1.0",
+  "identifier": "de.odreview.tauridemo",
+  "build": { "frontendDist": "../src" },
+  "app": {
+    "macOSPrivateApi": true,
+    "windows": [{
+      "title": "ODReview Tauri demo",
+      "width": 1360, "height": 820,
+      "titleBarStyle": "Overlay", "hiddenTitle": true,
+      "transparent": true,
+      "windowEffects": { "effects": ["sidebar"] }
+    }]
+  },
+  "bundle": { "active": false, "icon": ["icons/icon.png"] }
+}

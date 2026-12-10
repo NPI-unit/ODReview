@@ -251,9 +251,10 @@ class ImageInfo:
 
 
 LEVEL_OBJECTIVE = "objective"
-LEVELS = (ROLE_TIMEPOINT, ROLE_GROUP, ROLE_PROBAND, LEVEL_OBJECTIVE)
+LEVELS = (ROLE_TIMEPOINT, ROLE_GROUP, ROLE_PROBAND, LEVEL_OBJECTIVE, ROLE_CELLTYPE, ROLE_MARKER)
 LEVEL_LABELS = {ROLE_TIMEPOINT: "Timepoint", ROLE_GROUP: "Condition", ROLE_PROBAND: "Subject",
-                LEVEL_OBJECTIVE: "Magnification"}
+                LEVEL_OBJECTIVE: "Magnification", ROLE_CELLTYPE: "Cell type", ROLE_MARKER: "Marker"}
+HIDDEN_LEVELS = [ROLE_CELLTYPE, ROLE_MARKER]          # off unless a study turns them on (older studies stay as they were)
 
 
 def level_value(study: "Study", info: ImageInfo, level: str) -> str:
@@ -268,9 +269,67 @@ def objective_rule(settings: Settings, objective: str) -> dict:
     return {"count": True, "segment": True, **settings.objectives.get(objective, {})}
 
 
+def image_class(info: ImageInfo, review, settings: Settings) -> str:
+    """include / maybe / exclude: set in the review, else the Yes/Maybe/No folder ('' if off or none)."""
+    if not settings.classify_folders:
+        return ""
+    return review.classification or folder_class(info.path, info.folder)
+
+
 def is_counted(info: ImageInfo, review, settings: Settings) -> bool:
-    """E toggles it per image; otherwise the objective's default."""
-    return review.counted if review.counted is not None else objective_rule(settings, info.objective)["count"]
+    """E toggles it per image; else 'exclude' does not count; else the objective's default."""
+    if review.counted is not None:
+        return review.counted
+    if image_class(info, review, settings) == "exclude":
+        return False
+    return objective_rule(settings, info.objective)["count"]
+
+
+SCHEMA_VERSION = 3      # 1 = ODReview ≤ 0.11, 2 = with a workflow, 3 = workflow wires (branches)
+
+
+def _progress_file() -> Path:
+    from .paths import app_support_dir
+    return app_support_dir() / "progress.json"
+
+
+def save_progress(study_file: str, done: int, total: int) -> None:
+    """Reviewed / all images, remembered by the main window, so the study cards read no image."""
+    try:
+        d = json.loads(_progress_file().read_text("utf-8"))
+    except (OSError, ValueError):
+        d = {}
+    if d.get(study_file) == [done, total]:
+        return
+    d[study_file] = [done, total]
+    _progress_file().write_text(json.dumps(d, indent=1), "utf-8")
+
+
+def load_progress(study_file: str) -> tuple[int, int] | None:
+    try:
+        v = json.loads(_progress_file().read_text("utf-8")).get(study_file)
+    except (OSError, ValueError):
+        return None
+    return (int(v[0]), int(v[1])) if v else None
+
+
+def pale_round(pipeline: dict | None) -> bool:
+    """Round 2 (pale nuclei) is on unless the study's Review step says 2 rounds (T057)."""
+    for n in (pipeline or {}).get("nodes", []):
+        if n.get("type") == "review" and n.get("enabled", True):
+            return int(n.get("params", {}).get("rounds", 3)) >= 3
+    return True
+
+
+def _default_pipeline() -> dict:
+    from .pipeline import template
+    return template("od_today").to_dict()
+
+
+def _pipeline_dict(d: dict | None) -> dict:
+    """Stored workflow in today's form; schema 2 (a chain) gains its wires."""
+    from .pipeline import Pipeline
+    return Pipeline.from_dict(d).to_dict() if d else _default_pipeline()
 
 
 @dataclass
@@ -285,7 +344,11 @@ class Study:
     created_at: str = ""
     # Sidebar tree, top to bottom; a level whose value is empty for every image is skipped
     level_order: list = field(default_factory=lambda: list(LEVELS))
+    hidden_levels: list = field(default_factory=lambda: list(HIDDEN_LEVELS))   # unticked in Settings
     file: str = ""                                    # json file name in studies_dir()
+    # The workflow (nkreview/pipeline), schema 2 on. Older files get today's steps.
+    pipeline: dict = field(default_factory=lambda: _default_pipeline())
+    schema_version: int = SCHEMA_VERSION
 
     # ── persistence ──────────────────────────────────────
     @property
@@ -324,18 +387,31 @@ class Study:
             created_at=d.get("created_at", ""),
             level_order=[lv for lv in d.get("level_order", LEVELS) if lv in LEVELS]
             + [lv for lv in LEVELS if lv not in d.get("level_order", LEVELS)],
+            hidden_levels=[lv for lv in d.get("hidden_levels", HIDDEN_LEVELS) if lv in LEVELS],
             file=file,
+            pipeline=_pipeline_dict(d.get("pipeline")),
+            schema_version=SCHEMA_VERSION,
         )
 
     @classmethod
     def load(cls, path: Path) -> "Study":
-        return cls.from_dict(json.loads(Path(path).read_text("utf-8")), Path(path).name)
+        path = Path(path)
+        d = json.loads(path.read_text("utf-8"))
+        study = cls.from_dict(d, path.name)
+        if int(d.get("schema_version", 1)) < SCHEMA_VERSION and path.parent == studies_dir():
+            # Migration: the old file stays next to it, once (constitution: migration with backup)
+            backup = path.with_name(f"{path.stem}.v{d.get('schema_version', 1)}.json.bak")
+            if not backup.exists():
+                backup.write_bytes(path.read_bytes())
+            study.save()
+        return study
 
     def apply_target(self, magnification: str = MAG_HIGH) -> None:
         """Defaults that follow from what is measured."""
-        from .segment import METHOD_CELLPOSE, METHOD_HYBRID, MODEL_INSTANSEG, CellposeParams
+        from .segment import METHOD_CELLPOSE, METHOD_HYBRID, MODEL_FT, MODEL_INSTANSEG, CellposeParams, ft_available
         nucleus = self.target == TARGET_NUCLEUS
-        self.settings.cellpose.model = MODEL_INSTANSEG if nucleus else CellposeParams.model
+        self.settings.cellpose.model = ((MODEL_FT if ft_available() else MODEL_INSTANSEG) if nucleus
+                                        else CellposeParams.model)
         self.settings.cellpose.input = "dab" if nucleus else "rgb"
         self.settings.debris_h = 0.04 if nucleus else 0.0
         # Nuclei: the contour is the model's own; an OD-threshold edge grows
@@ -480,3 +556,15 @@ def proband_progress(images: list[ImageInfo]) -> tuple[int, int]:
         a = per.setdefault(prob, [True])
         a[0] = a[0] and done == n
     return sum(v[0] for v in per.values()), len(per)
+
+
+CLASS_FOLDERS = {"yes": "include", "maybe": "maybe", "no": "exclude"}
+
+
+def folder_class(path: Path, root: Path) -> str:
+    """'include' / 'maybe' / 'exclude' from the nearest Yes/Maybe/No folder
+    between root and the image (any case); '' if there is none."""
+    for part in reversed(Path(path).relative_to(root).parts[:-1]):
+        if part.lower() in CLASS_FOLDERS:
+            return CLASS_FOLDERS[part.lower()]
+    return ""
