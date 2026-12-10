@@ -26,7 +26,7 @@ US3 Ablauf-Kette und Einstellungen (P1), US4 Erkennung nach Rangfolge (P2), US5 
 **Purpose**: Abhängigkeit, Testgerüst, Sicherung der Testdaten.
 
 - [ ] T001 `cryptography` in `requirements.txt` und `requirements-lock-macos.txt` aufnehmen (Version wie in ErysReview `requirements*.txt`), in `.venv` installieren, Import in `tools/check_packages.py` ergänzen
-- [ ] T002 [P] Testdaten-Kopie anlegen: `tools/make_fixture_v1.py` kopiert die 7 Review-Dateien des Blind-Satzes und 3 Review-Dateien der Referenzstudie (nur JSON, keine Bilder) nach `tests/fixtures/v1/` und anonymisiert Pfade
+- [X] T002 [P] Testdaten-Kopie anlegen: `tools/make_fixture_v1.py` kopiert die 7 Review-Dateien des Blind-Satzes und 3 Review-Dateien der Referenzstudie (nur JSON, keine Bilder) nach `tests/fixtures/v1/` und anonymisiert Pfade
 - [ ] T003 [P] Gemeinsame Test-Helfer (synthetisches Bild, Kreis- und Ellipsenmaske, Study im Temp-Ordner, Qt offscreen) in `tests/helpers.py`
 
 ---
@@ -37,13 +37,13 @@ US3 Ablauf-Kette und Einstellungen (P1), US4 Erkennung nach Rangfolge (P2), US5 
 
 **⚠️ CRITICAL**: US2–US6 beginnen erst nach dieser Phase. US1 hängt nicht daran.
 
-- [ ] T004 Test zuerst: `tests/test_migration_v2.py` wandelt alle Dateien aus `tests/fixtures/v1/` um und prüft: bestätigte Kerne, verworfene, Klassen, Kandidaten, Notizen, Kreise, I₀-Felder vorher = nachher; Sicherung in `backup-0.11/`; zweites Laden ändert nichts (contracts/review-file-v2.md „Migration“)
-- [ ] T005 Objekt-Modell ohne Qt in `nkreview/objects.py`: `Object` (data-model.md Object.id, Object.type, Object.parent, Object.origin, Object.found_by, Object.probability, Object.hidden, Object.contour, Object.rim, Object.contour_choice), `Judgement`, `LabelEntry` (data-model.md LabelEntry.rule_value, LabelEntry.by, LabelEntry.final, LabelEntry.reason, LabelEntry.note), Funktionen `judge(record, group, oid, key_id, value)`, `undo`, `final_of`, `is_counted`
-- [ ] T006 `Review` auf schema 2 in `nkreview/state.py`: Felder data-model.md ImageRecord.schema, ImageRecord.image_id, ImageRecord.study_version, ImageRecord.objects, ImageRecord.labels, ImageRecord.image_labels; schema-1-Dateien werden beim Laden gelesen und beim ersten Speichern mit Sicherung `.nk_cache/backup-0.11/` umgewandelt; `move_image` nimmt die Sicherung mit
-- [ ] T007 Migration in `nkreview/state.py` (`migrate_v1`): Abbildung exakt nach contracts/review-file-v2.md; Besitzer-Key `R-OWNR` für alte Urteile (data-model.md Reviewer)
-- [ ] T008 Lesestellen umstellen auf `objects.py`: `nkreview/review/decisions.py`, `nkreview/review/pale.py`, `nkreview/analysis.py`, `nkreview/export.py`, `nkreview/qt/app.py` (Zählung nur `final == nucleus`, data-model.md LabelEntry.final); `tests/test_review.py` und `tests/test_core.py` laufen weiter
-- [ ] T009 Studie erweitern in `nkreview/study.py`: data-model.md Study.version, Study.owner, Study.object_type, Study.models, Study.rounds, Study.probability, Study.label_groups, Study.image_quality, Study.blind, Study.measures, Study.rim, Study.reviewers; alte Studien bekommen Standardwerte (eine Gruppe aus dem Klassenschema mit Regel auf `od_mean`, ein Modell aus `settings.cellpose.model`)
-- [ ] T010 Regel „Rohdaten bleiben vollständig“ (spec.md 9a) als Test in `tests/test_migration_v2.py`: nach Migration und Neurechnen sind `probability`, `rim` und alle Kandidaten inkl. abgelehnter vorhanden; Schwellen werden nur beim Lesen angewendet
+- [X] T004 Test zuerst: `tests/test_migration_v2.py` wandelt alle Dateien aus `tests/fixtures/v1/` um und prüft: bestätigte Kerne, verworfene, Klassen, Kandidaten, Notizen, Kreise, I₀-Felder vorher = nachher; Sicherung in `backup-0.11/`; zweites Laden ändert nichts (contracts/review-file-v2.md „Migration“)
+- [X] T005 Objekt-Modell ohne Qt in `nkreview/objects.py`: `Object` (data-model.md Object.id, Object.type, Object.parent, Object.origin, Object.found_by, Object.probability, Object.hidden, Object.contour, Object.rim, Object.contour_choice), `Judgement`, `LabelEntry` (data-model.md LabelEntry.rule_value, LabelEntry.by, LabelEntry.final, LabelEntry.reason, LabelEntry.note), Funktionen `judge(record, group, oid, key_id, value)`, `undo`, `final_of`, `is_counted`
+- [X] T006 `Review` auf schema 2 in `nkreview/state.py`: Felder data-model.md ImageRecord.schema, ImageRecord.image_id, ImageRecord.study_version, ImageRecord.objects, ImageRecord.labels, ImageRecord.image_labels; schema-1-Dateien werden beim Laden gelesen und beim ersten Speichern mit Sicherung `.nk_cache/backup-0.11/` umgewandelt; `move_image` nimmt die Sicherung mit
+- [X] T007 Migration in `nkreview/state.py` (`migrate_v1`): Abbildung exakt nach contracts/review-file-v2.md; Besitzer-Key `R-OWNR` für alte Urteile (data-model.md Reviewer)
+- [X] T008 Lesestellen umstellen auf `objects.py`: `nkreview/review/decisions.py`, `nkreview/review/pale.py`, `nkreview/analysis.py`, `nkreview/export.py`, `nkreview/qt/app.py` (Zählung nur `final == nucleus`, data-model.md LabelEntry.final); `tests/test_review.py` und `tests/test_core.py` laufen weiter. Umgesetzt als Sicht: `objects.view`/`objects.write` leiten die 0.11-Felder aus schema 2 ab und schreiben sie zurück; die Lesestellen blieben unverändert
+- [X] T009 Studie erweitern in `nkreview/study.py`: data-model.md Study.version, Study.owner, Study.object_type, Study.models, Study.rounds, Study.probability, Study.label_groups, Study.image_quality, Study.blind, Study.measures, Study.rim, Study.reviewers; alte Studien bekommen Standardwerte (eine Gruppe aus dem Klassenschema mit Regel auf `od_mean`, ein Modell aus `settings.cellpose.model`)
+- [X] T010 Regel „Rohdaten bleiben vollständig“ (spec.md 9a) als Test in `tests/test_migration_v2.py`: nach Migration und Neurechnen sind `probability`, `rim` und alle Kandidaten inkl. abgelehnter vorhanden; Schwellen werden nur beim Lesen angewendet
 
 **Checkpoint**: alte Studien öffnen, zählen und exportieren identisch; Dateien sind schema 2.
 
@@ -75,25 +75,25 @@ US3 Ablauf-Kette und Einstellungen (P1), US4 Erkennung nach Rangfolge (P2), US5 
 
 ### Tests
 
-- [ ] T018 [P] [US2] `tests/test_measures.py`: jeder Baustein an Kreis und Ellipse (Fläche, Umfang, Durchmesser, Radius, Achsen, Rundheit, Solidity), px ohne Pixelgröße, µm mit; `od_mean` = `measure.measure_cell` am selben Kern (contracts/measure-module.md)
-- [ ] T019 [P] [US2] `tests/test_rim.py`: Saum 2 µm → Knick bei 2 µm und gekürzte Fläche stimmt; weicher Rand → kein Knick; Saum > 40 % Radius → kein Knick; Umstellen markieren → kürzen ändert gezählte Fassung, Einzelentscheidung bleibt (research.md R15)
+- [X] T018 [P] [US2] `tests/test_measures.py`: jeder Baustein an Kreis und Ellipse (Fläche, Umfang, Durchmesser, Radius, Achsen, Rundheit, Solidity), px ohne Pixelgröße, µm mit; `od_mean` = `measure.measure_cell` am selben Kern (contracts/measure-module.md)
+- [X] T019 [P] [US2] `tests/test_rim.py`: Saum 2 µm → Knick bei 2 µm und gekürzte Fläche stimmt; weicher Rand → kein Knick; Saum > 40 % Radius → kein Knick; Umstellen markieren → kürzen ändert gezählte Fassung, Einzelentscheidung bleibt (research.md R15)
 - [ ] T020 [P] [US2] `tests/test_labels.py`: Regel auf Messgröße → `rule_value`; Urteil getrennt; blind verdeckt Regelwert bis Abschluss; Bildqualität `unusable` blendet aus
 
 ### Implementation
 
-- [ ] T021 [P] [US2] Registry und Schnittstelle in `nkreview/measures/__init__.py` (`Measure`, `register`, `run(ctx, objects, enabled)`, `missing(study)`) nach contracts/measure-module.md
-- [ ] T022 [P] [US2] Form-Bausteine in `nkreview/measures/shape.py`
-- [ ] T023 [P] [US2] Helligkeit pro Kanal in `nkreview/measures/intensity.py`
-- [ ] T024 [P] [US2] OD-Bausteine in `nkreview/measures/od.py` über `nkreview/measure.py` (I₀-Felder fest, Grundsatz II)
-- [ ] T025 [US2] Radialprofil und Knick in `nkreview/measures/rim.py`: Profil vom Rand in 0,5 µm (1 px), Arten slope/drop/drop_width, Schwelle % pro µm, Leitplanken, gekürzte Maske; speichert stetige Werte data-model.md Object.rim; Kürzen nach data-model.md Study.rim und Object.contour_choice
+- [X] T021 [P] [US2] Registry und Schnittstelle in `nkreview/measures/__init__.py` (`Measure`, `register`, `run(ctx, objects, enabled)`, `missing(study)`) nach contracts/measure-module.md
+- [X] T022 [P] [US2] Form-Bausteine in `nkreview/measures/shape.py`
+- [X] T023 [P] [US2] Helligkeit pro Kanal in `nkreview/measures/intensity.py`
+- [X] T024 [P] [US2] OD-Bausteine in `nkreview/measures/od.py` über `nkreview/measure.py` (I₀-Felder fest, Grundsatz II)
+- [X] T025 [US2] Radialprofil und Knick in `nkreview/measures/rim.py`: Profil vom Rand in 0,5 µm (1 px), Arten slope/drop/drop_width, Schwelle % pro µm, Leitplanken, gekürzte Maske; speichert stetige Werte data-model.md Object.rim; Kürzen nach data-model.md Study.rim und Object.contour_choice
 - [ ] T026 [US2] Standardwerte des Knicks am Blind-Satz prüfen: `tools/rim_check.py` zählt markierte Kerne bei 30 %/µm, 1 µm, 40 % und schreibt eine Galerie; Ergebnis in `research_notes/R1l_knick.md`; Finn prüft die Galerie, Werte in data-model.md Study.rim ggf. anpassen
-- [ ] T027 [US2] Regeln in `nkreview/labels.py` (data-model.md LabelGroup.rule, LabelGroup.classes, LabelGroup.applies_to, LabelGroup.excludes, LabelGroup.reasons); `nkreview/classes.py` delegiert dorthin
-- [ ] T028 [US2] Export in `nkreview/export.py`: Spalten aus eingeschalteten Bausteinen (ganz und gekürzt), pro Gruppe Regelwert und Urteil und Übereinstimmung, Bildqualität mit Grund, Herkunft (App-, Studien-, Modellversion); Messwerte beim Export gerechnet
-- [ ] T029 [US2] Mockup Review mit Knick (gestrichelter innerer Rand, Trim T, Profil im Inspektor, Filter „markierte Konturen“) und Bildqualität (Q, Rechtsklick, ausgegraut) hell/dunkel in `docs/mockups/knick-qualitaet.html`; Freigabe einholen
-- [ ] T030 [US2] Review-UI Knick in `nkreview/qt/app.py`, `nkreview/qt/view.py`, `nkreview/qt/review_mode.py` (RAIL: „Trim“, T), `nkreview/qt/cellpanel.py` (Profil mit Knick)
-- [ ] T031 [US2] Bildqualität in `nkreview/qt/app.py` (Taste Q, Rechtsklick in der Leiste), ersetzt `_sort_out`; ausgeblendete Bilder in `nkreview/qt/sidebar.py` ausgegraut
-- [ ] T032 [US2] Blind labeln: Regelwert und Messwerte im Inspektor und in der Liste verdeckt, solange data-model.md Study.blind und Bild nicht abgeschlossen (`nkreview/qt/app.py`, `nkreview/qt/cellpanel.py`)
-- [ ] T033 [US2] DE-Texte, Screenshots hell/dunkel
+- [X] T027 [US2] Regeln in `nkreview/labels.py` (data-model.md LabelGroup.rule, LabelGroup.classes, LabelGroup.applies_to, LabelGroup.excludes, LabelGroup.reasons); `nkreview/classes.py` delegiert dorthin
+- [X] T028 [US2] Export in `nkreview/export.py`: Spalten aus eingeschalteten Bausteinen (ganz und gekürzt), pro Gruppe Regelwert und Urteil und Übereinstimmung, Bildqualität mit Grund, Herkunft (App-, Studien-, Modellversion); Messwerte beim Export gerechnet
+- [X] T029 [US2] Mockup Review mit Knick (gestrichelter innerer Rand, Trim T, Profil im Inspektor, Filter „markierte Konturen“) und Bildqualität (Q, Rechtsklick, ausgegraut) hell/dunkel in `docs/mockups/knick-qualitaet.html`; Freigabe einholen
+- [X] T030 [US2] Review-UI Knick in `nkreview/qt/app.py`, `nkreview/qt/view.py`, `nkreview/qt/review_mode.py` (RAIL: „Trim“, T), `nkreview/qt/cellpanel.py` (Profil mit Knick)
+- [X] T031 [US2] Bildqualität in `nkreview/qt/app.py` (Taste Q, Rechtsklick in der Leiste), ersetzt `_sort_out`; ausgeblendete Bilder in `nkreview/qt/sidebar.py` ausgegraut
+- [X] T032 [US2] Blind labeln: Regelwert und Messwerte im Inspektor und in der Liste verdeckt, solange data-model.md Study.blind und Bild nicht abgeschlossen (`nkreview/qt/app.py`, `nkreview/qt/cellpanel.py`)
+- [X] T033 [US2] DE-Texte, Screenshots hell/dunkel
 
 **Checkpoint**: Messen, Labeln, Bildqualität und Knick funktionieren mit einem Reviewer.
 

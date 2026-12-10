@@ -82,6 +82,65 @@ def summarize(cells: list[dict], schema: dict | None = None) -> list[dict]:
     return out
 
 
+def judged(rv: Review) -> dict:
+    """objects / labels / image_labels as the file holds them after the next save."""
+    from dataclasses import asdict
+    from .objects import write
+    from .state import LEGACY
+    d = asdict(rv)
+    return write({k: d[k] for k in LEGACY}, d)
+
+
+def _entry_cols(prefix: str, entry: dict | None) -> dict:
+    by = (entry or {}).get("by") or {}
+    f = (entry or {}).get("final")
+    return {f"{prefix}_final": f["value"] if f else None, f"{prefix}_reviewers": len(by),
+            f"{prefix}_agree": (len({j["value"] for j in by.values()}) == 1) if by else None}
+
+
+def measure_rows(study: Study, info: ImageInfo, img: np.ndarray, res: ImageResult, rv: Review) -> dict:
+    """Adds the enabled measures (whole and, with a knee, trimmed) and per label group the rule
+    value, final judgement and agreement to res.rows; returns the image's columns (quality,
+    origin). Computed at export from contour and original, never stored (data-model.md)."""
+    from scipy import ndimage as ndi
+    from . import labels as lb
+    from .measures import Ctx, run
+    from .measures.rim import counted_version as rim_version
+    from .analysis import pixel_size
+    s = study.settings
+    ps = pixel_size(s, info.path)
+    rim = study.rim if "radial_rim" in study.measures else None
+    groups = lb.groups(study)
+    j = judged(rv)
+    slices = ndi.find_objects(res.labels)
+    for r in res.rows:
+        cid = r["cell"]
+        sl = slices[cid - 1] if cid - 1 < len(slices) else None
+        if sl is None:
+            continue
+        cm = res.cells.get(cid)
+        ctx = Ctx(rgb=img[sl], gray=res.gray[sl], i0=cm.i0 if cm else None, pixel_size=ps)
+        vals = run(ctx, res.labels[sl] == cid, study.measures, rim)
+        r.update({k: _r(v) for k, v in vals.items()})
+        o = rv.objects.get(str(cid)) or {}
+        r["contour_counted"] = rim_version(vals, study.rim, o.get("contour_choice"))
+        for g in groups:
+            if g["applies_to"] != "object":
+                continue
+            r[f"{g['key']}_rule"] = lb.rule_value(g, vals)
+            r.update(_entry_cols(g["key"], j["labels"].get(g["key"], {}).get(str(cid))))
+        r.update(_entry_cols("exists", j["labels"].get("exists", {}).get(str(cid))))
+    q = j["image_labels"].get("quality")
+    out = {"quality_reason": (q or {}).get("reason"), **_entry_cols("quality", q),
+           "app_version": __version__, "study_version": study.version,
+           "models": ", ".join(m["name"] for m in study.models if m.get("enabled", True))}
+    return out
+
+
+def _r(v):
+    return round(float(v), 4) if isinstance(v, (int, float, np.floating, np.integer)) and v is not None else v
+
+
 def export_study(study: Study, only_reviewed: bool = True, with_excluded: bool = False,
                  progress: Callable[[int, int, str], None] | None = None,
                  images: list[ImageInfo] | None = None) -> dict:
@@ -110,8 +169,10 @@ def export_study(study: Study, only_reviewed: bool = True, with_excluded: bool =
         meta = {ROLE_COLUMNS[r]: info.meta.get(r, "") for r in META_ROLES if r != ROLE_IMAGE_NUM}
         if study.settings.classify_folders:
             meta["classification"] = image_class(info, rv, study.settings)
+        img_cols = measure_rows(study, info, img, res, rv)
         per_image.append({**meta, "image_no": info.meta.get(ROLE_IMAGE_NUM, ""), "image": rel,
-                          "folder": str(info.folder), "reviewed": rv.reviewed, **count_image(res.rows, schema)})
+                          "folder": str(info.folder), "reviewed": rv.reviewed, **count_image(res.rows, schema),
+                          **img_cols})
         for r in res.rows:
             if r["status"] != STATUS_KEPT and not with_excluded:
                 continue

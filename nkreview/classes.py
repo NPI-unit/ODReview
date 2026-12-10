@@ -29,13 +29,9 @@ def class_keys(schema: dict | None) -> list[str]:
 
 def classify_od(od, schema: dict | None) -> str | None:
     """Class key for an OD; None without schema, OD, or below the lowest bound."""
-    if not schema or od is None:
-        return None
-    hit = None
-    for c in schema["classes"]:
-        if c.get("od_min") is None or od >= c["od_min"]:
-            hit = c["key"]
-    return hit
+    from .labels import from_schema, rule_value
+    group = from_schema(schema)
+    return rule_value(group, {"od_mean": od}) if group else None
 
 
 def effective_schema(settings) -> dict | None:

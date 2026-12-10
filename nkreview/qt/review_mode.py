@@ -21,7 +21,8 @@ ROUNDS = {1: "Stained nuclei", 2: "Pale nuclei", 3: "Whole image"}
 # key, icon, label, shortcut shown, object name (colour), checkable
 RAIL = (("Decide", (("approve", "check", "Approve", "C", "railApprove", False),
                     ("reject", "x", "Reject", "X", "railReject", False),
-                    ("unsure", "unsure", "Unsure", "U", "", False))),
+                    ("unsure", "unsure", "Unsure", "U", "", False),
+                    ("trim", "trim", "Trim", "T", "", False))),
         ("Edit", (("select", "select", "Select", "1", "", True),
                   ("draw", "draw", "Draw", "2", "", True),
                   ("i0", "field", "I₀ field", "3", "", True),

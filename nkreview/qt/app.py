@@ -33,6 +33,7 @@ from ..segment import (
     METHOD_CELLPOSE, METHOD_HYBRID, METHOD_THRESHOLD, cached_cellpose, cached_contrast, cached_pale, has_cellpose_cache, image_pixel_size,
     polygon_mask,
 )
+from ..objects import CLASSIFICATION_OF, QUALITY_OF
 from ..state import I0_PER_IMAGE, MANUAL_ID_BASE, Review, app_support_dir, load_image, move_image
 from ..study import (
     LEVEL_OBJECTIVE, META_ROLES, ROLE_CELLTYPE, ROLE_LABELS, ROLE_MARKER, ROLE_PROBAND, TARGET_NUCLEUS, ImageInfo, Study, image_class, is_counted, pale_round, save_progress,
@@ -62,7 +63,7 @@ COLUMNS = [("cell", "#"), ("status", "Status"), ("od", "OD"), ("i0", "I₀"),
 
 ST_WAIT, ST_RUN, ST_SEG, ST_DONE, ST_ERR = "○", "◐", "●", "✔", "✕"
 LIST_FILTERS = {"all": "All", "open": "Open", "warn": "⚠ I₀", "confirmed": "✔ Confirmed",
-                "discarded": "Discarded"}
+                "discarded": "Discarded", "marked": "Knee"}
 FILTERS = {"all": "All images", "open": "Open only", "hidden": "Hidden", "unsegmented": "○ Not segmented", "in_progress": "● In progress",
            "finished": "✔ Finished", "with_notes": "❝ With notes", "outdated": "⟲ Outdated"}
 OUTDATED_HINT = "Made with an older workflow: decisions kept, contours may differ."
@@ -272,6 +273,7 @@ class MainWindow(QMainWindow):
         centre = QFrame(objectName="surface"); outer = QHBoxLayout(centre)
         outer.setContentsMargins(1, 1, 1, 1); outer.setSpacing(0)
         self.rail = ToolRail({"approve": self.approve, "reject": self.reject, "unsure": self.mark_unsure,
+                              "trim": self.toggle_trim,
                               "select": lambda: self.set_tool(TOOL_SELECT), "draw": lambda: self.set_tool(TOOL_DRAW),
                               "i0": lambda: self.set_tool(TOOL_I0), "note": lambda: self.set_tool(TOOL_NOTE),
                               "delete": self.delete_key, "contrast": self.toggle_contrast, "split": self.toggle_split,
@@ -357,14 +359,14 @@ class MainWindow(QMainWindow):
         self.pages.addWidget(sc)
         # List: filter chips, sortable table
         sc, lay = page()
-        crow = QHBoxLayout(); crow.setSpacing(6)
         self.list_filter = "all"; self.list_chips: dict[str, QPushButton] = {}
-        for key in LIST_FILTERS:
+        rows_ = [QHBoxLayout(), QHBoxLayout()]          # two rows: six chips do not fit the inspector
+        for n, key in enumerate(LIST_FILTERS):
             b = QPushButton(); b.setCheckable(True); b.setProperty("class", "chip")
             b.clicked.connect(lambda _=False, k=key: self._set_list_filter(k))
-            crow.addWidget(b); self.list_chips[key] = b
-        crow.addStretch(1)
-        lay.addLayout(crow)
+            rows_[n >= 4].addWidget(b); self.list_chips[key] = b
+        for crow in rows_:
+            crow.setSpacing(6); crow.addStretch(1); lay.addLayout(crow)
         self.table = QTableWidget(0, len(COLUMNS))
         self.table.setHorizontalHeaderLabels([c[1] for c in COLUMNS])
         self.table.verticalHeader().setVisible(False)
@@ -586,6 +588,7 @@ class MainWindow(QMainWindow):
             Qt.Key_Return: self.enter_key, Qt.Key_Enter: self.enter_key,
             Qt.Key_F: lambda: self.view.fit(), Qt.Key_Escape: lambda: self.view.cancel_field_drag() or self.select_cell(0),
             Qt.Key_B: self.adjust_display, Qt.Key_K: self.toggle_contrast, Qt.Key_E: self.toggle_counted,
+            Qt.Key_T: self.toggle_trim, Qt.Key_Q: lambda: self.edit_quality([self.idx] if self.idx >= 0 else []),
         }
         for key, fn in keys.items():
             QShortcut(QKeySequence(key), self, activated=fn)
@@ -839,7 +842,11 @@ class MainWindow(QMainWindow):
         menu = QMenu(self)
         menu.addAction(f"{len(sel)} image{'s' if len(sel) > 1 else ''} selected").setEnabled(False)
         menu.addSeparator()
-        menu.addAction("Sort out…", lambda: self._sort_out(sel))
+        menu.addAction(tr("Image Quality…") + "\tQ", lambda: self.edit_quality(sel))
+        menu.addAction(tr("Good"), lambda: self.set_quality(sel, "good"))
+        menu.addAction(tr("Limited…"), lambda: self.edit_quality(sel, "limited"))
+        menu.addAction(tr("Unusable…"), lambda: self.edit_quality(sel, "unusable"))
+        menu.addSeparator()
         if self._sets():
             here = {self._set_of(self.images[i]) for i in sel}
             for name in SETS:
@@ -870,21 +877,6 @@ class MainWindow(QMainWindow):
         target = cur if cur in paths else next((p for p in after if p in paths), None)
         if target is not None:
             self.go_to(paths.index(target))
-
-    def _sort_out(self, sel: list[int]) -> None:
-        names = "\n".join(self.images[i].path.name for i in sel[:8]) + ("\n…" if len(sel) > 8 else "")
-        first = self.images[sel[0]]
-        out = first.folder.parent / f"{first.folder.name}-aussortiert"
-        if QMessageBox.question(self, "Sort out", f"Move {len(sel)} image{'s' if len(sel) > 1 else ''} with "
-                                f"their reviews out of the study, to\n{out}?\nNothing is deleted.\n\n{names}") \
-                != QMessageBox.Yes:
-            return
-        moves = []
-        for i in sel:
-            info = self.images[i]
-            root = info.folder.parent / f"{info.folder.name}-aussortiert"
-            moves.append((i, root, root / info.path.relative_to(info.folder)))
-        self._move(moves)
 
     def _move_to_set(self, sel: list[int], name: str) -> None:
         moves = []
@@ -1012,6 +1004,7 @@ class MainWindow(QMainWindow):
             self.result = analyze(info.folder, info.path, self.img, self.study.settings, self.review, cp)
             if self.result.pins_changed:
                 self.review.save(info.folder, info.path)
+            self._annotate_rims()
         finally:
             QApplication.restoreOverrideCursor()
         if self.selected and self._row(self.selected) is None:
@@ -1125,6 +1118,7 @@ class MainWindow(QMainWindow):
         if not self.unsegmented and self._is_outdated(self.review):
             from ..i18n import tr
             self.banner.setText((self.banner.text() + "  " + tr(OUTDATED_HINT)).strip())
+        self._quality_banner()
         self._done_text()
 
     def _fill_table(self) -> None:
@@ -1142,9 +1136,11 @@ class MainWindow(QMainWindow):
         self.b_confirm_all.setEnabled(n["kept"] > 0)
         self.tabs["list"].setText(f"List {len(rows)}")
         counts = {"all": len(rows), "open": n["kept"], "warn": n["warn"], "confirmed": n["confirmed"],
-                  "discarded": n["discarded"]}
+                  "discarded": n["discarded"], "marked": sum(bool(r.get("rim_marked")) for r in rows)}
         for key, b in self.list_chips.items():
-            b.setText(f"{LIST_FILTERS[key]} {counts[key]}"); b.setChecked(key == self.list_filter)
+            b.setText(f"{tr(LIST_FILTERS[key])} {counts[key]}"); b.setChecked(key == self.list_filter)
+            b.setVisible(key != "marked" or counts[key] > 0 or self.list_filter == key)
+        blind = self._blind()
         self.table.blockSignals(True)
         self.table.setSortingEnabled(False)
         self.table.setRowCount(len(rows))
@@ -1160,11 +1156,13 @@ class MainWindow(QMainWindow):
             if r.get("positive") is not None: hint.append("pos" if r["positive"] else "neg")
             if r["reason"] and r["status"] != "discarded": hint.append(r["reason"])
             if r.get("has_note"): hint.insert(0, "❝")
+            if r.get("rim_marked"):
+                hint.append(tr("knee, trimmed") if r.get("rim_trim") else tr("knee"))
             state = state_of(r)
             vals = {**r, "note": ", ".join(hint), "status": {"kept": "open", "warn": "I₀ warning"}.get(state, state)}
             for c, (key, _) in enumerate(COLUMNS):
                 v = vals[key]
-                if v is None:
+                if v is None or (blind and key == "od"):
                     text = "–"
                 elif key == "od":
                     text = f"{v:.4f}"
@@ -1184,7 +1182,8 @@ class MainWindow(QMainWindow):
         for row in range(self.table.rowCount()):
             cid = self.table.item(row, 0).data(Qt.UserRole)
             r = self._row(cid)
-            self.table.setRowHidden(row, want != "all" and state_of(r) != want)
+            self.table.setRowHidden(row, want != "all" and (not r.get("rim_marked") if want == "marked"
+                                                             else state_of(r) != want))
             if cid == self.selected:
                 self.table.selectRow(row)
         self.table.blockSignals(False)
@@ -1221,7 +1220,8 @@ class MainWindow(QMainWindow):
         self.b_discard.setText("Restore (X)" if r["status"] == "discarded" else "Discard (X)")
         self.panel.show_cell(r, self.result.cells.get(r["cell"]), self.result.gray,
                              self.result.labels, self.study.settings,
-                             note=self.review.notes.get(str(r["cell"]), ""))
+                             note=self.review.notes.get(str(r["cell"]), ""),
+                             knee=self._knee_of(r), blind=self._blind())
 
     def _update_status(self) -> None:
         if not self.images:
@@ -1273,6 +1273,102 @@ class MainWindow(QMainWindow):
             r = self._row(cid)
             if r:
                 self.view.zoom_to(r["x"], r["y"], 300)
+
+    # ── knee (spec 003 §2a) ─────────────────────────────────
+    def _annotate_rims(self) -> None:
+        """Marked = the study's knee rule on the stored continuous values; the choice is the review's."""
+        from ..analysis import pixel_size
+        from ..measures.rim import has_knee
+        ps = pixel_size(self.study.settings, self.images[self.idx].path) or 1.0
+        on = "radial_rim" in self.study.measures
+        auto = "trim" if self.study.rim.get("action") == "trim" else "keep"
+        for r in self.result.rows:
+            choice = (self.review.objects.get(str(r["cell"])) or {}).get("contour_choice")
+            r["rim_marked"] = on and has_knee(r, self.study.rim)
+            r["rim_width_px"] = r.get("rim_width_um", 0.0) / ps
+            r["rim_trim"] = r["rim_marked"] and (choice or auto) == "trim"
+
+    def _knee_of(self, r: dict) -> dict | None:
+        if not r.get("rim_marked"):
+            return None
+        from scipy import ndimage as ndi
+        from ..analysis import pixel_size
+        from ..measures import Ctx, run
+        cid, lab = r["cell"], self.result.labels
+        cm = self.result.cells.get(cid)
+        sl = ndi.find_objects((lab == cid).astype(np.uint8))[0]
+        ps = pixel_size(self.study.settings, self.images[self.idx].path)
+        v = run(Ctx(gray=self.result.gray[sl], i0=cm.i0, pixel_size=ps), lab[sl] == cid,
+                ["area", "od_mean", "radial_rim"], self.study.rim)
+        a = "area_um2" if ps else "area_px2"
+        return {"width": r["rim_width_um"], "radius": r.get("rim_radius_um"), "slope": r["rim_slope_pct_per_um"],
+                "threshold": self.study.rim["threshold_pct_per_um"], "od": v.get("od_mean"),
+                "od_trim": v.get("od_mean_trim"), "area": v.get(a), "area_trim": v.get(a + "_trim"),
+                "unit": "µm²" if ps else "px²", "trim": r["rim_trim"], "action": self.study.rim.get("action", "mark")}
+
+    def toggle_trim(self) -> None:
+        """T: count the trimmed contour of a nucleus with a knee, or the whole one again."""
+        r = self._row(self.selected) if self.result else None
+        if not r or not r.get("rim_marked"):
+            self.statusBar().showMessage(tr("No knee at this nucleus."), 3000)
+            return
+        cid, new = r["cell"], "keep" if r["rim_trim"] else "trim"
+        def f(rv):
+            o = rv.objects.setdefault(str(cid), {"type": self.study.object_type,
+                                                 "origin": "drawn" if r["manual"] else "model", "found_by": []})
+            o["contour_choice"] = new
+        self._edit(f)
+
+    def _blind(self) -> bool:
+        """Blind study: measures and rule values hidden until the image is finished."""
+        return bool(self.study.blind and not self.review.reviewed)
+
+    # ── image quality (spec 003, replaces “Sort out…”) ─────
+    def edit_quality(self, sel: list[int], preset: str | None = None) -> None:
+        from .quality import QualitySheet
+        if not sel:
+            return
+        first = self.images[sel[0]]
+        rv0 = self.review if sel[0] == self.idx else Review.load(first.folder, first.path)
+        q = rv0.image_labels.get("quality") or {}
+        name = first.path.stem if len(sel) == 1 else tr("{n} images", n=len(sel))
+        dlg = QualitySheet(self, name, preset or QUALITY_OF.get(rv0.classification, ""), q.get("reason") or "",
+                           q.get("note") or "")
+        if dlg.exec():
+            self.set_quality(sel, *dlg.result_value())
+
+    def set_quality(self, sel: list[int], value: str, reason: str = "", note: str = "") -> None:
+        """good / limited / unusable ('' = none) with reason and note, for the images in sel."""
+        def f(rv):
+            rv.classification = CLASSIFICATION_OF.get(value, "")
+            rv.counted = None                           # quality decides whether it counts
+            q = rv.image_labels.setdefault("quality", {"by": {}, "final": None})
+            q["reason"], q["note"] = (reason or None), (note or None)
+        for i in sel:
+            if i == self.idx:
+                self._edit(f)
+            else:
+                info = self.images[i]
+                rv = Review.load(info.folder, info.path); f(rv); rv.save(info.folder, info.path)
+                self._refresh_item(i)
+        self._quality_banner()
+
+    def _quality_banner(self) -> None:
+        q = self.review.image_labels.get("quality") or {}
+        val = QUALITY_OF.get(self.review.classification)
+        if val == "unusable":
+            reason = tr(q.get("reason") or "").lower()
+            self.banner.setText(tr("Unusable: {r}. Change with Q.", r=reason) if reason
+                                else tr("Unusable. Change with Q."))
+        # greyed: it stays in the study, counts nowhere (a veil over the image, under the contours)
+        veil = getattr(self, "_veil", None)
+        if veil is not None and veil.scene() is self.view.scene():
+            self.view.scene().removeItem(veil)
+        self._veil = None
+        if val == "unusable":
+            c = QColor(T()["panel_bg"]); c.setAlphaF(0.6)
+            self._veil = self.view.scene().addRect(self.view.scene().sceneRect(), Qt.NoPen, c)
+            self._veil.setZValue(1.5)
 
     def _decide(self, val: str) -> None:
         """C / X / U on the selected nucleus (or pale candidate). The same key again takes

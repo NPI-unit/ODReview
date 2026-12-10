@@ -167,6 +167,7 @@ QToolButton#sideHide:hover {{ background: {T['sidebar_alt_bg']}; }}
 QToolBar#sideStrip {{ background: {T['sidebar_bg']}; border: none; border-right: 1px solid {T['border']}; spacing: 8px; padding: 6px 2px; }}
 QFrame#toast {{ background: {T['accent_soft']}; border-radius: 8px; margin-bottom: 8px; }}
 QLabel#toastText {{ color: {T['fg']}; }}
+QFrame#kneeBox {{ background: {_mix(T['panel_bg'], T['accent_warn'], 0.10)}; border-radius: 8px; }}
 QPushButton#toastBack {{ border: none; background: transparent; color: {T['accent_primary']}; font-weight: 600; padding: 2px 8px; }}
 QComboBox QAbstractItemView {{
     background: {T['panel_bg']}; color: {T['fg']}; border: 1px solid {T['border']};

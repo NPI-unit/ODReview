@@ -1,0 +1,45 @@
+{
+  "discarded": [
+    10,
+    1
+  ],
+  "manual": [],
+  "method": null,
+  "threshold": null,
+  "roi": null,
+  "reviewed": true,
+  "i0_fields": {},
+  "i0_seed": {},
+  "i0_auto": {
+    "image": [
+      [
+        1175,
+        655
+      ],
+      [
+        459,
+        186
+      ],
+      [
+        814,
+        552
+      ]
+    ]
+  },
+  "i0_auto_key": "('cellpose', 0.06, 287.09603327625985, 5229.340726011875, CellposeParams(diameter=30.0, flow_threshold=0.4, cellprob_threshold=0.0, model='instanseg', roi_mode='dab', roi_dab_threshold=0.04, roi_min_area=150, roi_pad=48, input='dab', pixel_size=0.25), 'bild', 3, 9, 40, 88)",
+  "display": null,
+  "confirmed": [
+    3,
+    4,
+    5,
+    8
+  ],
+  "decisions": {},
+  "proposals": null,
+  "notes": {},
+  "note": "",
+  "marks": [],
+  "classification": "",
+  "workflow": "c473f41e9d91",
+  "counted": null
+}

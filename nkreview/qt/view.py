@@ -244,6 +244,12 @@ class ImageView(QGraphicsView):
             halo = QGraphicsPathItem(path); halo.setZValue(1.9)       # dark rim under a white contour
             p = QGraphicsPathItem(path); p.setZValue(2)
             items = [halo, p]
+            if r.get("rim_marked"):            # knee: the trimmed contour inside, in the same colour
+                from ..measures.rim import trim_mask
+                inner = QGraphicsPathItem(cell_path(trim_mask(labels[sl] == cid, r["rim_width_px"], None),
+                                                    sl[1].start, sl[0].start))
+                inner.setZValue(2.1); inner.setData(0, "inner")
+                items.append(inner)
             if r.get("has_note"):
                 dot = QGraphicsEllipseItem(-7, -7, 14, 14)
                 dot.setBrush(QBrush(QColor(self.colors["note"]))); dot.setPen(QPen(Qt.white, 1))
@@ -271,6 +277,12 @@ class ImageView(QGraphicsView):
             key, width, style = CONTOUR_PENS["sel" if r["cell"] == selected else state]
             pen = QPen(QColor(self.colors[key]), width, style); pen.setCosmetic(True)
             p.setPen(pen)
+            for it in items[2:]:               # whichever version counts is solid, the other dashed
+                if it.data(0) == "inner":
+                    trim = bool(r.get("rim_trim"))
+                    ip = QPen(pen); ip.setStyle(Qt.SolidLine if trim else Qt.DashLine); it.setPen(ip)
+                    if trim:
+                        pen = QPen(pen); pen.setStyle(Qt.DashLine); p.setPen(pen)
             rim = QPen(QColor(self.colors["halo"]), width + 2); rim.setCosmetic(True)
             halo.setPen(rim)
             halo.setVisible(self.contours_visible and key == "open")

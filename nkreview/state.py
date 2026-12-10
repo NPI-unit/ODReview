@@ -13,7 +13,10 @@ from .paths import app_support_dir  # noqa: F401 — re-exported
 from .segment import METHOD_HYBRID, CellposeParams, cache_dir
 
 IMG_EXTS = {".tif", ".tiff", ".png", ".jpg", ".jpeg", ".bmp"}
-MANUAL_ID_BASE = 10000
+from .objects import MANUAL_ID_BASE, OWNER  # noqa: E402,F401 — re-exported
+
+LEGACY = ("confirmed", "discarded", "decisions", "manual", "classification")   # 0.11: a view now
+BACKUP_DIR = "backup-0.11"
 
 
 def _write_json(path: Path, data: dict) -> None:
@@ -128,6 +131,14 @@ class Review:
     classification: str = ""                         # include / maybe / exclude set in the review; '' = start value
     workflow: str = ""                                  # Pipeline.fingerprint() it was made with; "" = unknown
     counted: bool | None = None                         # E: counts toward the results; None = objective default
+    # Schema 2 (spec 003): the file keeps objects and one judgement per reviewer; the 0.11 fields
+    # above (LEGACY) are this reviewer's view of them (objects.view / objects.write).
+    schema: int = 2
+    image_id: dict | None = None                        # {name, sha256}
+    study_version: int | None = None
+    objects: dict = field(default_factory=dict)
+    labels: dict = field(default_factory=dict)
+    image_labels: dict = field(default_factory=dict)
 
     @staticmethod
     def path(folder: Path, image: Path) -> Path:
@@ -138,12 +149,46 @@ class Review:
     def load(cls, folder: Path, image: Path) -> "Review":
         try:
             d = json.loads(cls.path(folder, image).read_text("utf-8"))
+            if d.get("schema") == 2:
+                from .objects import view
+                d = {**{k: v for k, v in d.items() if k not in LEGACY}, **view(d)}
+            else:
+                d["schema"] = 1                         # 0.11: turned into schema 2 on saving
             return cls(**{k: v for k, v in d.items() if k in cls.__dataclass_fields__})
         except (OSError, ValueError, TypeError):
             return cls()
 
     def save(self, folder: Path, image: Path) -> None:
-        _write_json(self.path(folder, image), asdict(self))
+        from .objects import write
+        p = self.path(folder, image)
+        if self.schema != 2 and p.exists():             # keep the 0.11 file once, never overwrite
+            bak = cache_dir(folder) / BACKUP_DIR / p.name
+            if not bak.exists():
+                import shutil
+                bak.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(p, bak)
+        d = asdict(self)
+        d.update(write({k: d[k] for k in LEGACY}, d), schema=2)
+        if not self.image_id or self.image_id.get("name") != Path(image).name:
+            d["image_id"] = {"name": Path(image).name, "sha256": _sha256(Path(image))}
+        for k in LEGACY:
+            del d[k]
+        _write_json(p, d)
+        self.schema, self.image_id = 2, d["image_id"]
+        self.objects, self.labels, self.image_labels = d["objects"], d["labels"], d["image_labels"]
+
+
+def _sha256(path: Path) -> str:
+    """Image identity across computers (research R13); '' if the image is not there."""
+    import hashlib
+    h = hashlib.sha256()
+    try:
+        with open(path, "rb") as f:
+            for chunk in iter(lambda: f.read(1 << 20), b""):
+                h.update(chunk)
+    except OSError:
+        return ""
+    return h.hexdigest()
 
 
 def move_image(folder: Path, image: Path, new_folder: Path, new_image: Path) -> None:
@@ -164,6 +209,10 @@ def move_image(folder: Path, image: Path, new_folder: Path, new_image: Path) -> 
     for src, dst in pairs:
         if src.exists():
             shutil.move(str(src), str(dst))
+    bak = cache_dir(folder) / BACKUP_DIR / f"{old}_review.json"     # the 0.11 backup goes along
+    if bak.exists():
+        (cache_dir(new_folder) / BACKUP_DIR).mkdir(parents=True, exist_ok=True)
+        shutil.move(str(bak), str(cache_dir(new_folder) / BACKUP_DIR / f"{new}_review.json"))
 
 
 def list_images(folder: Path) -> list[Path]:

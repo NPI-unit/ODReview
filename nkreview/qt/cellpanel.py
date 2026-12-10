@@ -7,8 +7,11 @@ import numpy as np
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import (
-    QFrame, QGridLayout, QHBoxLayout, QLabel, QSizePolicy, QToolButton, QVBoxLayout, QWidget,
+    QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QToolButton, QVBoxLayout, QWidget,
 )
+
+from ..i18n import tr
+from .style import T
 
 OD_SCALE = 0.4            # colour scale of map and histogram: 0 … 0.4 OD
 
@@ -153,9 +156,12 @@ class Profile(QWidget):
         super().__init__(parent)
         self.setMinimumSize(150, 130)
         self._v: list = []
+        self._seam = 0.0
 
-    def set_data(self, values: list) -> None:
+    def set_data(self, values: list, seam: float = 0.0) -> None:
+        """seam: share of the radius on the membrane side that the knee cuts off (shaded)."""
         self._v = [v for v in values]
+        self._seam = seam
         self.update()
 
     def paintEvent(self, _):
@@ -163,6 +169,9 @@ class Profile(QWidget):
         fg = self.palette().text().color(); mid = self.palette().mid().color()
         L, R, T, B = 8, 8, 14, 18
         W, H = self.width() - L - R, self.height() - T - B
+        if self._seam > 0:
+            shade = QColor(T()["accent_warn"]); shade.setAlphaF(0.18)
+            p.fillRect(QRectF(L + W * (1 - self._seam), T, W * self._seam, H), shade)
         p.setPen(QPen(mid, 1)); p.drawLine(L, T + H, L + W, T + H)
         f = p.font(); f.setPointSizeF(f.pointSizeF() * 0.8); p.setFont(f)
         p.setPen(fg)
@@ -340,6 +349,19 @@ class CellPanel(QWidget):
         lay.addWidget(self.i0_fold)
         self.note = QLabel(""); self.note.setWordWrap(True)
         lay.addWidget(self.note)
+        # Knee (spec 003 §2a): what the seam does to OD and area, and the choice (T)
+        self.knee = QFrame(objectName="kneeBox"); kl = QVBoxLayout(self.knee)
+        kl.setContentsMargins(10, 8, 10, 8); kl.setSpacing(6)
+        self.knee_text = QLabel(""); self.knee_text.setWordWrap(True)
+        self.knee_table = QLabel(""); self.knee_table.setTextFormat(Qt.RichText)
+        self.knee_counts = QLabel("", objectName="caption"); self.knee_counts.setWordWrap(True)
+        self.b_trim = QPushButton(""); self.b_trim.setFocusPolicy(Qt.NoFocus)
+        self.on_trim = None
+        self.b_trim.clicked.connect(lambda: self.on_trim and self.on_trim())
+        for w in (self.knee_text, self.knee_table, self.knee_counts, self.b_trim):
+            kl.addWidget(w)
+        self.knee.hide()
+        lay.addWidget(self.knee)
         self.details = QWidget(); dl = QVBoxLayout(self.details); dl.setContentsMargins(0, 0, 0, 0); dl.setSpacing(8)
         more = QWidget(); grid = QGridLayout(more); grid.setContentsMargins(0, 0, 0, 0); grid.setSpacing(6)
         self.c_i0 = Card("Background I₀"); self.c_pix = Card("Pixel OD inside")
@@ -365,7 +387,34 @@ class CellPanel(QWidget):
         outer.addWidget(self.head); outer.addWidget(self.details)
         self.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)
 
-    def show_cell(self, row: dict | None, cm=None, gray=None, labels=None, s=None, note: str = "") -> None:
+    def show_knee(self, knee: dict | None, blind: bool = False) -> None:
+        """knee: {width, slope, threshold, od, od_trim, area, area_trim, unit, trim, action} or None."""
+        self.knee.setVisible(knee is not None)
+        if knee is None:
+            return
+        self.b_trim.setText(tr("Keep Contour (T)") if knee["trim"] else tr("Trim (T)"))
+        if blind:
+            self.knee_text.setText(tr("Pale seam at the edge. T trims the contour."))
+            self.knee_table.hide(); self.knee_counts.hide()
+            return
+        self.knee_table.show(); self.knee_counts.show()
+        self.knee_text.setText(tr("Pale seam {w} µm wide, OD rises {s} % of the centre per µm (threshold {t} %).")
+                               .format(w=_fmt(knee["width"], 1), s=f"{knee['slope']:.0f}", t=f"{knee['threshold']:g}"))
+        cell = lambda v, bold: f"<td align='right' style='padding:0 0 0 14px;{'font-weight:600;' if bold else ''}'>{v}</td>"
+        whole, trim = not knee["trim"], knee["trim"]
+        self.knee_table.setText(
+            "<table><tr><td></td>" + cell(tr("Whole"), whole) + cell(tr("Trimmed"), trim) + "</tr>"
+            f"<tr><td>OD</td>{cell(_fmt(knee['od']), whole)}{cell(_fmt(knee['od_trim']), trim)}</tr>"
+            f"<tr><td>{tr('Area')}</td>{cell(_fmt(knee['area'], 1) + ' ' + knee['unit'], whole)}"
+            f"{cell(_fmt(knee['area_trim'], 1) + ' ' + knee['unit'], trim)}</tr></table>")
+        action = {"mark": tr("Mark only"), "trim": tr("Trim automatically"), "review": tr("Decide in the review")}
+        self.knee_counts.setText(tr("Counts: {v}, study setting “{a}”. Your choice here wins.").format(
+            v=tr("trimmed") if trim else tr("whole"), a=action.get(knee["action"], knee["action"])))
+
+    def show_cell(self, row: dict | None, cm=None, gray=None, labels=None, s=None, note: str = "",
+                  knee: dict | None = None, blind: bool = False) -> None:
+        """blind: measures and rule values stay hidden until the image is finished (Study.blind)."""
+        self.show_knee(knee if row is not None else None, blind)
         if row is None:
             self.title.setText(f"No {self.noun.lower()} selected")
             self.sub.setText(f"Click a {self.noun.lower()} in the image or in the list.")
@@ -382,7 +431,10 @@ class CellPanel(QWidget):
         self.note.setText(f"❝  {note}" if note else "No note, N or tool 4 adds one")
         self.note.setStyleSheet("color:#6A4FC4;" if note else "color: gray;")
         self.badge.setStyleSheet(f"color:{fg};background:{bg};border-radius:9px;padding:2px 10px;font-weight:600;")
-        self.od.setText(_fmt(row["od"]))
+        self.od.setText("–" if blind else _fmt(row["od"]))
+        self.od_cap.setText(tr("Hidden until the image is finished (blind study)") if blind
+                            else "OD – the value in the export")
+        self.details.setVisible(not blind)
         contour = CONTOUR_TEXT.get(row["contour"], row["contour"])
         self.c_pix.set(_fmt(row["pixel_od_mean"]), f"± {_fmt(row['pixel_od_sd'])}, median {_fmt(row['pixel_od_median'])}")
         fields = ", ".join(f"{k + 1}: {_fmt(row.get(f'i0_field{k + 1}'), 1)}" for k in range(s.i0_fields)
@@ -423,6 +475,7 @@ class CellPanel(QWidget):
             extra.append(f"{'positive' if row['positive'] else 'negative'} (cut-off OD {_fmt(s.pos_threshold)})")
         if row.get("debris_suspect"):
             extra.append("debris suspected (high H channel)")
+        self.sub.setVisible(not blind)
         self.sub.setText(("Discarded by you – not counted (X restores it), " if row["status"] == "discarded" else "")
                          + f"−log₁₀(mean grey value / I₀), {row['area_px']} px, " + ", ".join(extra))
         warn = fg == "#975E0C"
@@ -448,7 +501,8 @@ class CellPanel(QWidget):
             self.map.set_data(od, labels[y0:y1, x0:x1] == row["cell"])
         else:
             self.map.set_data(None, None)
-        self.prof.set_data(cm.profile if cm is not None else [])
+        self.prof.set_data(cm.profile if cm is not None else [],
+                           knee["width"] / knee["radius"] if knee and knee.get("radius") else 0.0)
         self.hist.set_data(cm.hist if cm is not None and cm.i0 else None,
                            [(row["od"], f"method {_fmt(row['od'])}", True),
                             (row["pixel_od_p95"], "p95", False)])

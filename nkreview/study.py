@@ -271,9 +271,11 @@ def objective_rule(settings: Settings, objective: str) -> dict:
 
 def image_class(info: ImageInfo, review, settings: Settings) -> str:
     """include / maybe / exclude: set in the review, else the Yes/Maybe/No folder ('' if off or none)."""
+    if review.classification:                       # image quality (Q) holds whatever the folders say
+        return review.classification
     if not settings.classify_folders:
         return ""
-    return review.classification or folder_class(info.path, info.folder)
+    return folder_class(info.path, info.folder)
 
 
 def is_counted(info: ImageInfo, review, settings: Settings) -> bool:
@@ -285,7 +287,14 @@ def is_counted(info: ImageInfo, review, settings: Settings) -> bool:
     return objective_rule(settings, info.objective)["count"]
 
 
-SCHEMA_VERSION = 3      # 1 = ODReview ≤ 0.11, 2 = with a workflow, 3 = workflow wires (branches)
+SCHEMA_VERSION = 4      # 1 = ODReview ≤ 0.11, 2 = with a workflow, 3 = workflow wires (branches),
+                        # 4 = spec 003 fields (models, rounds, labels, measures, rim, reviewers)
+DEFAULT_MEASURES = ["area", "diameter_eq", "od_mean", "radial_rim"]
+
+
+def _rim_defaults() -> dict:
+    from .measures.rim import DEFAULTS
+    return dict(DEFAULTS)
 
 
 def _progress_file() -> Path:
@@ -349,6 +358,19 @@ class Study:
     # The workflow (nkreview/pipeline), schema 2 on. Older files get today's steps.
     pipeline: dict = field(default_factory=lambda: _default_pipeline())
     schema_version: int = SCHEMA_VERSION
+    # spec 003 (data-model.md Study); old files get these defaults
+    version: int = 1                                  # +1 when the owner changes the settings
+    owner: dict | None = None                         # {name, key_id, public_key}
+    object_type: str = "nucleus"
+    models: list = field(default_factory=list)        # [{name, version, enabled}], rank = order
+    rounds: dict = field(default_factory=lambda: {"n": 3, "agree_min": 1})
+    probability: dict = field(default_factory=lambda: {"detector": None, "hide_below": 0.0, "learn_after": 40})
+    label_groups: list = field(default_factory=list)  # [] = one group from settings.class_schema
+    image_quality: bool = True
+    blind: bool = False
+    measures: list = field(default_factory=lambda: list(DEFAULT_MEASURES))
+    rim: dict = field(default_factory=_rim_defaults)
+    reviewers: list = field(default_factory=list)
 
     # ── persistence ──────────────────────────────────────
     @property
@@ -376,6 +398,7 @@ class Study:
 
     @classmethod
     def from_dict(cls, d: dict, file: str = "") -> "Study":
+        from .segment import CellposeParams
         return cls(
             name=d.get("name", "Study"),
             folders=list(d.get("folders", [])),
@@ -391,6 +414,19 @@ class Study:
             file=file,
             pipeline=_pipeline_dict(d.get("pipeline")),
             schema_version=SCHEMA_VERSION,
+            version=int(d.get("version", 1)),
+            owner=d.get("owner"),
+            object_type=d.get("object_type") or ("nucleus" if d.get("target", TARGET_CELL) == TARGET_NUCLEUS else "cell"),
+            models=list(d.get("models") or [{"name": (d.get("settings", {}).get("cellpose") or {}).get("model")
+                                              or CellposeParams.model, "version": "", "enabled": True}]),
+            rounds=dict(d.get("rounds") or {"n": 3, "agree_min": 1}),
+            probability={"detector": None, "hide_below": 0.0, "learn_after": 40, **(d.get("probability") or {})},
+            label_groups=list(d.get("label_groups") or []),
+            image_quality=bool(d.get("image_quality", True)),
+            blind=bool(d.get("blind", False)),
+            measures=list(d.get("measures") or DEFAULT_MEASURES),
+            rim={**_rim_defaults(), **(d.get("rim") or {})},
+            reviewers=list(d.get("reviewers") or []),
         )
 
     @classmethod

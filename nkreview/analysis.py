@@ -102,6 +102,11 @@ def area_limits(s: Settings, image: Path) -> tuple[float, float]:
     return s.min_cell_area * k, s.max_cell_area * k
 
 
+def pixel_size(s: Settings, image: Path) -> float | None:
+    """µm per px: the file's own, else the study's objective; None if unknown."""
+    return params_for_image(image, s.cellpose).pixel_size or s.cellpose.pixel_size or None
+
+
 DECISIONS = ("confirmed", "not_nucleus", "unsure", "open", "excluded")
 
 
@@ -154,6 +159,7 @@ def analyze(folder: Path, image: Path, img: np.ndarray, s: Settings, rv: Review,
     thr = float(rv.threshold if rv.threshold is not None else s.threshold)
     labels, used, bg, tod_s, note = _contours(img, s, rv, cp, method, thr)
     lo, hi = limits if limits is not None else area_limits(s, image)
+    px_um = pixel_size(s, image)
     if (lo > 0 or hi > 0) and labels.max():
         # Cellpose finds specks (debris, noise) far smaller than any nucleus
         sizes = np.bincount(labels.ravel())
@@ -306,6 +312,9 @@ def analyze(folder: Path, image: Path, img: np.ndarray, s: Settings, rv: Review,
             "pixel_od_p95": _r(cm.pix_p95),
             "share_od_above": _r(cm.share_high),
         }
+        if cm.i0:       # radial profile: continuous values only, the study's knee rule applies when reading
+            from .measures import REGISTRY, Ctx
+            row.update(REGISTRY["radial_rim"].compute(Ctx(gray=gray[sl], i0=cm.i0, pixel_size=px_um), m))
         for k in range(s.i0_fields):
             row[f"i0_field{k + 1}"] = cm.field_means[k] if k < len(cm.field_means) else None
         for k in range(PROFILE_RINGS):
