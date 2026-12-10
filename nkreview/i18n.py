@@ -571,6 +571,12 @@ DE = {
     "Pale nuclei, dashed: keep or discard each one.": "Blasse Kerne, gestrichelt: jeden behalten oder verwerfen.",
     "Enter: the whole image, draw what the models missed. Enter again finishes.": "Enter: das ganze Bild, Übersehenes einzeichnen. Noch einmal Enter schließt ab.",
     "Every nucleus: keep or discard each one.": "Jeder Kern: behalten oder verwerfen.",
+    "Language, your name and how contours look. For the whole app, saved right away.":
+        "Sprache, dein Name und wie Konturen aussehen. Für die ganze App, sofort gespeichert.",
+    "Where this study's images are on this Mac. Each reviewer points to their own copy.":
+        "Wo die Bilder dieser Studie auf diesem Mac liegen. Jeder Gutachter zeigt auf seine eigene Kopie.",
+    "Name, conditions and templates of this study.":
+        "Name, Bedingungen und Vorlagen dieser Studie.",
 }
 
 TABLES = {"de": DE}

@@ -401,6 +401,22 @@ def _pipeline_dict(d: dict | None) -> dict:
     return Pipeline.from_dict(d).to_dict() if d else _default_pipeline()
 
 
+def _local_dirs(study_file: str, folders: list | None = None) -> list | None:
+    """Image folders of a study on this Mac (app.json image_dirs, data-model LocalSettings).
+    With folders: store them. Without: this Mac's list, or None if it has none yet."""
+    f = app_support_dir() / "app.json"
+    try:
+        d = json.loads(f.read_text("utf-8"))
+    except (OSError, ValueError):
+        d = {}
+    if folders is None:
+        return (d.get("image_dirs") or {}).get(study_file)
+    d.setdefault("image_dirs", {})[study_file] = folders
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(json.dumps(d, indent=2), "utf-8")
+    return folders
+
+
 @dataclass
 class Study:
     name: str
@@ -455,6 +471,7 @@ class Study:
         tmp = self.path.with_suffix(".json.tmp")
         tmp.write_text(json.dumps(self.to_dict(), indent=2, ensure_ascii=False), "utf-8")
         os.replace(tmp, self.path)
+        _local_dirs(self.file, list(self.folders))         # this Mac's folders (R12)
 
     @classmethod
     def from_dict(cls, d: dict, file: str = "") -> "Study":
@@ -501,6 +518,9 @@ class Study:
         path = Path(path)
         d = json.loads(path.read_text("utf-8"))
         study = cls.from_dict(d, path.name)
+        mine = _local_dirs(path.name)
+        if mine is not None:                                # this Mac's copy wins over the file (R12)
+            study.folders = mine
         if int(d.get("schema_version", 1)) < SCHEMA_VERSION and path.parent == studies_dir():
             # Migration: the old file stays next to it, once (constitution: migration with backup)
             backup = path.with_name(f"{path.stem}.v{d.get('schema_version', 1)}.json.bak")

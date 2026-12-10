@@ -349,6 +349,10 @@ QProgressBar {{ border: none; background: {T['sidebar_alt_bg']}; border-radius: 
 QProgressBar::chunk {{ background: {T['state_finished']}; border-radius: 4px; }}
 
 #settingsNav {{ background: {T['sidebar_bg']}; border-right: 1px solid {T['border']}; }}
+#settingsBar {{ background: {T['sidebar_bg']}; border-bottom: 1px solid {T['border']}; }}
+QToolButton#paneButton {{ border: none; border-radius: 6px; padding: 4px 12px; color: {T['fg_secondary']}; }}
+QToolButton#paneButton:hover {{ background: {T['hover']}; }}
+QToolButton#paneButton:checked {{ background: {T['sidebar_alt_bg']}; color: {T['fg']}; }}
 QPushButton#navItem {{ border: none; text-align: left; padding: 0 10px; min-height: 34px;
     background: transparent; border-radius: 8px; }}
 QPushButton#navItem:hover {{ background: {T['sidebar_alt_bg']}; }}

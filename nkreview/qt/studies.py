@@ -11,7 +11,7 @@ from pathlib import Path
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QGuiApplication
-from PySide6.QtWidgets import (QApplication, 
+from PySide6.QtWidgets import (QApplication, QToolButton, 
     QAbstractItemView, QButtonGroup, QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QFileDialog,
     QFormLayout, QFrame, QGridLayout, QHBoxLayout, QHeaderView, QInputDialog, QLabel, QLineEdit,
     QListWidget, QListWidgetItem, QMenu, QMessageBox, QProgressBar, QPushButton, QRadioButton, QScrollArea, QSlider,
@@ -1075,17 +1075,18 @@ class StudyWizard(StudyForm, QDialog):
 # What stays a setting (FR-019a). The rest is processing and moves into the steps of
 # File → Study Setup…; until those steps exist (T054) the pages stay, marked with their step.
 SETTINGS_PAGES = [
-    ("general", "General", "Name, language, groups and classification of this study."),
+    ("app", "General", "Language, your name and how contours look. For the whole app, saved right away."),
     ("sidebar", "Sidebar", "How the image list in the main window looks, on this Mac."),
-    ("templates", "Templates", "Save this study's scheme and settings for the next experiment."),
-    ("display", "Appearance", "How contours look in the image. For every study, saved right away; no value changes."),
+    ("folders", "Images", "Where this study's images are on this Mac. Each reviewer points to their own copy."),
+    ("study", "Study", "Name, conditions and templates of this study."),
     ("images", "Images and Names", "Image folders and how file names are read."),
     ("seg", "Segmentation", "How nuclei or cells are found in the image."),
     ("i0", "Stains and Background I₀", "Which stain the OD counts, and the brightness it is measured against."),
     ("analysis", "Analysis", "Cut-offs used in the tables."),
 ]
+PANE_ICONS = {"app": "settings", "sidebar": "sidebar", "folders": "folder", "study": "workflow"}
+OLD_PAGES = {"general": "study", "templates": "study", "display": "app"}   # callers that still name old pages
 CHANGES_RESULTS = {"seg", "i0", "analysis"}       # marked in the navigation
-NAV_SECTIONS = {"general": "Study", "display": "App"}   # header above these pages
 # Pages that live in the Study setup editor's inspector, per step type. The dialog still builds them
 # (its save code reads their widgets) but shows no navigation entry for them.
 MOVES_TO = {"images": "Images", "seg": "Objective and Detect nuclei", "i0": "I₀ fields and Measure OD",
@@ -1116,7 +1117,7 @@ class StudySettings(StudyForm, QDialog):
     """The study's settings: navigation on the left, one page per topic, and a
     footer with the number of unsaved changes, Discard and Save."""
 
-    def __init__(self, parent, study: Study, start_page: str = "general", embedded: bool = False):
+    def __init__(self, parent, study: Study, start_page: str = "", embedded: bool = False):
         QDialog.__init__(self, parent)
         self.embedded = embedded           # pages sit in the editor's inspector: no title, no note
         self.orig = copy.deepcopy(study)
@@ -1127,17 +1128,15 @@ class StudySettings(StudyForm, QDialog):
         self._ready = False
         self.setWindowTitle("Settings")
         fit_to_screen(self, 1060, 720)
-        root = QHBoxLayout(self); root.setContentsMargins(0, 0, 0, 0); root.setSpacing(0)
-        root.addWidget(self._build_nav())
-        right = QWidget(); rv = QVBoxLayout(right); rv.setContentsMargins(0, 0, 0, 0); rv.setSpacing(0)
-        self.stack = QStackedWidget(); rv.addWidget(self.stack, 1)
-        rv.addWidget(self._build_footer())
-        root.addWidget(right, 1)
+        root = QVBoxLayout(self); root.setContentsMargins(0, 0, 0, 0); root.setSpacing(0)
+        root.addWidget(self._build_nav())            # macOS settings: panes in a fixed toolbar on top
+        self.stack = QStackedWidget(); root.addWidget(self.stack, 1)
+        root.addWidget(self._build_footer())
         self._build_measure_widgets()
         self._pages: dict[str, int] = {}
-        builders = {"general": self._page_general, "images": self._page_images, "sidebar": self._page_sidebar, "seg": self._page_seg, "i0": self._page_i0,
-                    "analysis": self._page_analysis, "templates": self._page_templates,
-                    "display": self._page_display}
+        builders = {"app": self._page_app, "folders": self._page_folders, "study": self._page_study,
+                    "images": self._page_images, "sidebar": self._page_sidebar, "seg": self._page_seg,
+                    "i0": self._page_i0, "analysis": self._page_analysis}
         for key, title, sub in SETTINGS_PAGES:
             page = QWidget(); v = QVBoxLayout(page)
             v.setContentsMargins(*((0, 8, 0, 8) if embedded else (28, 22, 28, 22))); v.setSpacing(12)
@@ -1151,39 +1150,41 @@ class StudySettings(StudyForm, QDialog):
         self._enter_names()
         self._fill_groups()
         self._ready = True
-        self.show_page(start_page)
+        from .app import _recall
+        self.show_page(start_page or _recall("settings_pane") or "app")
         self._form_changed()
         if getattr(self, "_obj_w", None):
             self._show_preview(next(iter(self._obj_w)))
 
     # ── frame ────────────────────────────────────────────
     def _build_nav(self) -> QWidget:
-        """Left: the study, then one entry per page under its section, as in macOS System Settings."""
-        nav = QFrame(objectName="settingsNav"); nav.setFixedWidth(230)
-        v = QVBoxLayout(nav); v.setContentsMargins(10, 14, 10, 14); v.setSpacing(2)
+        """Top: the study switch, then one toolbar button per pane (HIG settings: fixed toolbar)."""
+        from .icons import icon
+        nav = QFrame(objectName="settingsBar")
+        h = QHBoxLayout(nav); h.setContentsMargins(12, 8, 12, 8); h.setSpacing(4)
         self.study_btn = QPushButton(f"{self.orig.name}   ▾", objectName="studySwitch")
         self.study_btn.setToolTip("Switch study"); self.study_btn.clicked.connect(self._switch_study)
-        v.addWidget(self.study_btn)
-        self._nav = QButtonGroup(self); self._nav_btn: dict[str, QPushButton] = {}
+        h.addWidget(self.study_btn); h.addStretch(1)
+        self._nav = QButtonGroup(self); self._nav_btn: dict[str, QToolButton] = {}
         for key, title, _ in SETTINGS_PAGES:
             if key in MOVES_TO:
                 continue
-            if key in NAV_SECTIONS:
-                h = QLabel(tr(NAV_SECTIONS[key]), objectName="caption"); h.setContentsMargins(8, 12, 0, 2); v.addWidget(h)
-            b = QPushButton(tr(title), objectName="navItem"); b.setCheckable(True)
-            if key in CHANGES_RESULTS:
-                b.setToolTip("Changes the results")
+            b = QToolButton(objectName="paneButton"); b.setText(tr(title)); b.setCheckable(True)
+            b.setIcon(icon(PANE_ICONS[key], T()["fg_secondary"], 20)); b.setToolButtonStyle(Qt.ToolButtonTextUnderIcon)
             b.clicked.connect(lambda _=False, k=key: self.show_page(k))
-            self._nav.addButton(b); v.addWidget(b); self._nav_btn[key] = b
-        v.addStretch(1)
-        v.addWidget(QLabel(f"Saved in {self.orig.path.name}", objectName="caption", wordWrap=True))
+            self._nav.addButton(b); h.addWidget(b); self._nav_btn[key] = b
+        h.addStretch(1)
+        h.addSpacing(self.study_btn.sizeHint().width())      # keeps the panes centred
         return nav
 
     def show_page(self, key: str) -> None:
-        key = key if key in self._nav_btn else "general"
+        from .app import _remember
+        key = OLD_PAGES.get(key, key)
+        key = key if key in self._nav_btn else "app"
         self.stack.setCurrentIndex(self._pages[key])
         self._nav_btn[key].setChecked(True)
         self.setWindowTitle(tr(dict((k, t) for k, t, _ in SETTINGS_PAGES)[key]))     # macOS: title follows the pane
+        _remember(settings_pane=key)                          # HIG: open on the pane used last
 
     def _build_footer(self) -> QWidget:
         f = QFrame(objectName="settingsFooter")
@@ -1206,10 +1207,20 @@ class StudySettings(StudyForm, QDialog):
             cl.addWidget(w)
         v.addWidget(c)
 
-    def _page_general(self, v: QVBoxLayout) -> None:
-        from ..i18n import LANGUAGES, language, set_language
+    def _page_study(self, v: QVBoxLayout) -> None:
         name = QWidget(); f = QFormLayout(name); f.setContentsMargins(0, 0, 0, 0)
         f.addRow(tr("Study name:"), self._name_edit())
+        self._card(v, name)
+        self._page_groups(v)
+        self._page_templates(v)
+
+    def _page_folders(self, v: QVBoxLayout) -> None:
+        if not self.embedded:                    # the setup editor shows them on its Images step instead
+            self._card(v, self._folder_rows_box())
+
+    def _page_app(self, v: QVBoxLayout) -> None:
+        from ..i18n import LANGUAGES, language, set_language
+        name = QWidget(); f = QFormLayout(name); f.setContentsMargins(0, 0, 0, 0)
         lang = QComboBox()
         for code, text in LANGUAGES.items():
             lang.addItem(text, code)
@@ -1218,10 +1229,11 @@ class StudySettings(StudyForm, QDialog):
         f.addRow(tr("Language:"), lang)
         self._card(v, name, QLabel(tr("The language is for the whole app and saved right away. Windows opened "
                                       "afterwards use it."), objectName="tileSub", wordWrap=True))
-        self._page_groups(v)
+        self._page_display(v)
 
     def _page_images(self, v: QVBoxLayout) -> None:
-        self._card(v, self._folder_rows_box())
+        if self.embedded:
+            self._card(v, self._folder_rows_box())
         self._card(v, self._names_box())
         self.notread_title = QLabel("", objectName="tileTitle")
         self.notread_list = QLabel("", objectName="tileSub"); self.notread_list.setWordWrap(True)
@@ -1518,7 +1530,7 @@ class StudySettings(StudyForm, QDialog):
         b = QPushButton("Save as template …"); b.clicked.connect(self._save_template)
         self.tpl_list = QLabel(""); self.tpl_list.setWordWrap(True)
         self._card(v, QLabel("A template keeps the target, the file-name scheme and every measurement setting – "
-                             "not the name, folders or groups. Saved changes are used; save first."), b)
+                             "not the name, folders or groups. Saved changes are used; save first.", wordWrap=True), b)
         self._card(v, QLabel("<b>Templates</b>"), self.tpl_list)
         self._list_templates()
 

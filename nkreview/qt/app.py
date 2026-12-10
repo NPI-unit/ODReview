@@ -2186,7 +2186,7 @@ class MainWindow(QMainWindow):
         self.banner.setText(f"Brightness changed for {n} image{'s' if n != 1 else ''} – display only, "
                             "measurements unchanged.")
 
-    def open_settings(self, page: str = "general", field: str = "") -> None:
+    def open_settings(self, page: str = "", field: str = "") -> None:
         if self.study is None or not self.settle_workflow():
             return
         from .studies import StudySettings

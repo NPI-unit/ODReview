@@ -110,7 +110,7 @@ US3 Ablauf-Kette und Einstellungen (P1), US4 Erkennung nach Rangfolge (P2), US5 
 - [X] T036 [US3] Mockup Kette und drei Stationsfenster (Bilder, Erkennung, Messen) hell/dunkel in `docs/mockups/ablauf-kette.html` (baut auf `docs/mockups/ablauf-stand.html` auf); Freigabe einholen
 - [X] T037 [US3] Kette `nkreview/qt/chain.py` im Workflow-Panel statt `nkreview/qt/pipeline_editor.py`; Karten mit echtem Stand und Fortschritt, nach jeder Änderung neu
 - [X] T038 [US3] Stationsfenster in `nkreview/qt/stations/` (eine Datei je Station), Inhalte aus den Seiten von `nkreview/qt/studies.py` übernommen (images, seg, i0, analysis); Warnung „betrifft n Bilder“ vor dem Speichern (001 FR-020)
-- [ ] T039 [US3] Einstellungen-Fenster auf Lokal + Studie-Allgemein reduzieren in `nkreview/qt/studies.py`; Bildordner nach lokal (research.md R12, data-model.md LocalSettings.image_dirs). Stand: Ergebnis-Seiten sind aus dem Einstellungsfenster heraus (in den Stationen unter „Mehr“); Bildordner nach lokal steht noch aus
+- [x] T039 [US3] Einstellungen-Fenster auf Lokal + Studie-Allgemein reduzieren in `nkreview/qt/studies.py`; Bildordner nach lokal (research.md R12, data-model.md LocalSettings.image_dirs). Stand: Ergebnis-Seiten sind aus dem Einstellungsfenster heraus (in den Stationen unter „Mehr“); Bildordner nach lokal steht noch aus
 - [X] T040 [US3] Inspektor nur Objekt in `nkreview/qt/app.py` / `nkreview/qt/cellpanel.py`: Labels pro Gruppe, Messgrößen, gefunden von, Kern-Wahrscheinlichkeit
 - [X] T041 [US3] ⌘K findet Stationseinstellungen (`nkreview/qt/palette.py`)
 - [X] T042 [US3] DE-Texte, Screenshots hell/dunkel, `tests/test_workflow_panel.py` an die Kette anpassen
