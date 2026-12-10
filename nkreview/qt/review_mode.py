@@ -17,7 +17,6 @@ from PySide6.QtWidgets import (
 from .style import T
 from .view import to_qimage
 
-ROUNDS = {1: "Stained nuclei", 2: "Pale nuclei", 3: "Whole image"}
 # key, icon, label, shortcut shown, object name (colour), checkable
 RAIL = (("Decide", (("approve", "check", "Approve", "C", "railApprove", False),
                     ("reject", "x", "Reject", "X", "railReject", False),
@@ -115,49 +114,9 @@ class ToolRail(QFrame):
         self.buttons["contrast"].setChecked(on)
 
 
-class StepBar(QWidget):
-    """The three rounds as steps; a click goes to that round."""
-    def __init__(self, on_round, parent=None):
-        super().__init__(parent)
-        lay = QHBoxLayout(self); lay.setContentsMargins(0, 0, 0, 0); lay.setSpacing(6)
-        self.steps: dict[int, QPushButton] = {}
-        self.compact = False            # number and count only, the name in the tooltip
-        self._now: tuple[int, dict] = (1, {})
-        group = QButtonGroup(self)
-        for n, label in ROUNDS.items():
-            b = QPushButton(); b.setCheckable(True); b.setProperty("class", "step"); b.setFocusPolicy(Qt.NoFocus)
-            b.setToolTip(f"Round {n}: {label}" + ("  (G)" if n == 3 else ""))
-            b.clicked.connect(lambda _=False, k=n: on_round(k))
-            group.addButton(b); lay.addWidget(b); self.steps[n] = b
-
-    def set(self, current: int, counts: dict) -> None:
-        """counts: round -> (done, total) or None (not known yet)."""
-        self._now = (current, counts)
-        for n, b in self.steps.items():
-            c = counts.get(n)
-            finished = c is not None and c[1] > 0 and c[0] >= c[1] and n != current
-            mark = "✓" if finished else str(n)
-            count = f"{c[0]}/{c[1]}" if c and n != 3 else ""
-            b.setText(f"{mark} {count}".strip() if self.compact else f"{mark}  {ROUNDS[n]}" + (f"  {count}" if count else ""))
-            b.setChecked(n == current)
-
-
-    def set_compact(self, on: bool) -> None:
-        if on != self.compact:
-            self.compact = on
-            self.set(*self._now)
-
-
-def fit_head(name: QLabel, full: str, steps: StepBar, avail: int, min_name: int = 140) -> None:
-    """Image header (2026-12-10): file name, then the rounds. When short of room the name is elided
-    in the middle first; only then do the rounds drop their names. `avail`: room for name and rounds."""
-    fm, gap = QFontMetrics(name.font()), 12
-    steps.set_compact(False)
-    wide = steps.sizeHint().width()
-    if fm.horizontalAdvance(full) + gap + wide > avail and avail - gap - wide < min_name:
-        steps.set_compact(True)
-    room = max(40, avail - gap - steps.sizeHint().width())
-    name.setText(fm.elidedText(full, Qt.ElideMiddle, room))
+def fit_head(name: QLabel, full: str, avail: int) -> None:
+    """Image header: the file name, elided in the middle when short of room."""
+    name.setText(QFontMetrics(name.font()).elidedText(full, Qt.ElideMiddle, max(40, avail)))
 
 
 class OnResize(QObject):

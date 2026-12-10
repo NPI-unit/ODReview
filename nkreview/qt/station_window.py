@@ -944,28 +944,31 @@ class StationView(QWidget):
 
     def _build_review(self):
         w = self.work
-        self.left.addWidget(_section("Rounds"))
-        self.rounds = Segmented([(str(n), str(n)) for n in (1, 2, 3)], str(int(w.rounds.get("n", 3))))
-        self.rounds.group.buttonToggled.connect(lambda *_: (self._update_warn(), self._round_text()))
-        self.left.addWidget(self.rounds)
+        self.left.addWidget(_section("Order"))
+        self.pale_last = Switch(int(w.rounds.get("n", 3)) >= 3, small=True)
+        self.pale_last.toggled.connect(lambda *_: (self._update_warn(), self._round_text()))
+        self.left.addWidget(_field("Pale nuclei last", self.pale_last))
+        self.left.addWidget(_hint(tr("Off: pale nuclei come with the stained ones.")))
         self.left.addWidget(_section("Display"))
         self.blind = Switch(w.blind, small=True); self.blind.toggled.connect(self._update_warn)
         self.left.addWidget(_field("Blind", self.blind))
         self.left.addWidget(_hint(tr("Blind hides the measures and the rule's class until you have judged the image.")))
-        self._preview_head(tr("What each round asks"))
+        self._preview_head(tr("How an image is reviewed"))
         self.round_txt = QLabel(objectName="emptyState"); self.round_txt.setWordWrap(True)
         self.round_txt.setAlignment(Qt.AlignLeft | Qt.AlignTop); self.right.addWidget(self.round_txt, 1)
         self._round_text()
-        return lambda: {"rounds": {**w.rounds, "n": int(self.rounds.value() or 3)}, "blind": self.blind.isChecked()}
+        return lambda: {"rounds": {**w.rounds, "n": 3 if self.pale_last.isChecked() else 2},
+                        "blind": self.blind.isChecked()}
 
     def _round_text(self) -> None:
         from .. import sidebar_model as sb
-        steps = [tr("Round 1: is it a nucleus? Keep or discard each object."),
-                 tr("Round 2: draw what the models missed."),
-                 tr("Round 3: check the class of each kept nucleus.")]
-        n = int(self.rounds.value() or 3)
+        steps = [tr("Stained nuclei: keep or discard each one."),
+                 tr("Pale nuclei, dashed: keep or discard each one."),
+                 tr("Enter: the whole image, draw what the models missed. Enter again finishes.")]
+        if not self.pale_last.isChecked():
+            steps = [tr("Every nucleus: keep or discard each one."), steps[2]]
         done = sum(1 for v in (getattr(self.app, "_side", None) or {}).values() if v == sb.FINISHED)
-        self.round_txt.setText("<br><br>".join(steps[:n]) + "<br><br>"
+        self.round_txt.setText("<br><br>".join(steps) + "<br><br>"
                                + tr("{d} of {n} images done.", d=done, n=self.n_images))
 
     def _build_labels(self):

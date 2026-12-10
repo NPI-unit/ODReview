@@ -559,6 +559,18 @@ DE = {
         "Sofort auf diesem Mac gespeichert; andere Gutachter behalten ihre eigene.",
     "How the image list in the main window looks, on this Mac.": "Wie die Bildliste im Hauptfenster aussieht, auf diesem Mac.",
     "Condition": "Bedingung",
+    "Finish image": "Bild abschließen",
+    "Finish image, {n} open": "Bild abschließen, {n} offen",
+    "Missed a nucleus? Draw it with the pen. Enter finishes the image.":
+        "Einen Kern übersehen? Mit dem Stift einzeichnen. Enter schließt das Bild ab.",
+    "Order": "Reihenfolge",
+    "Pale nuclei last": "Blasse Kerne zuletzt",
+    "Off: pale nuclei come with the stained ones.": "Aus: blasse Kerne kommen mit den gefärbten.",
+    "How an image is reviewed": "So wird ein Bild beurteilt",
+    "Stained nuclei: keep or discard each one.": "Gefärbte Kerne: jeden behalten oder verwerfen.",
+    "Pale nuclei, dashed: keep or discard each one.": "Blasse Kerne, gestrichelt: jeden behalten oder verwerfen.",
+    "Enter: the whole image, draw what the models missed. Enter again finishes.": "Enter: das ganze Bild, Übersehenes einzeichnen. Noch einmal Enter schließt ab.",
+    "Every nucleus: keep or discard each one.": "Jeder Kern: behalten oder verwerfen.",
 }
 
 TABLES = {"de": DE}

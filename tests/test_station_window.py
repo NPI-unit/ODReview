@@ -29,11 +29,14 @@ def _study() -> Study:
 
 
 def test_review_rounds_reach_the_review_step():
+    """One switch: pale nuclei separately at the end (3 rounds) or not (2)."""
     from nkreview.qt.station_window import StationWindow
     s = _study()
     w = StationWindow(None, s, "review")
-    assert not w._changed()
-    w.rounds.group.button(1).setChecked(True)
+    assert not w._changed() and w.pale_last.isChecked()
+    assert "missed" in w.round_txt.text()
+    w.pale_last.setChecked(False)
+    assert "Pale" not in w.round_txt.text()
     assert w._changed()
     w.save()
     saved = w.saved

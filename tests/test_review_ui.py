@@ -13,7 +13,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication, QHBoxLayout, QLabel, QWidget
 
-from nkreview.qt.review_mode import RAIL, StepBar, ToolRail, fit_head
+from nkreview.qt.review_mode import RAIL, ToolRail, fit_head
 
 app = QApplication.instance() or QApplication([])
 
@@ -34,18 +34,13 @@ def test_rail_has_no_i0_tool_and_drops_all_labels_when_short():
     assert all(b.toolButtonStyle() == Qt.ToolButtonTextUnderIcon for b in r.buttons.values())
 
 
-def test_header_elides_the_name_first_then_shortens_the_rounds():
-    head = QWidget(); lay = QHBoxLayout(head)
-    name = QLabel(); steps = StepBar(lambda n: None); right = QLabel("Original ▾")
-    lay.addWidget(name, 1); lay.addWidget(steps); lay.addWidget(right)
-    steps.set(1, {1: (0, 0), 2: (16, 16)})
+def test_header_elides_the_name_only():
+    name = QLabel()
     full = "2026-11-12-C2C12-Ki67-P2ME02R2-20x_013.tif"
-    fit_head(name, full, steps, 1400)
-    assert name.text() == full and not steps.compact
-    fit_head(name, full, steps, 650)
-    assert name.text() != full and "…" in name.text() and not steps.compact
-    fit_head(name, full, steps, 380)
-    assert steps.compact and steps.steps[2].text() == "✓ 16/16" and "Pale" in steps.steps[2].toolTip()
+    fit_head(name, full, 1400)
+    assert name.text() == full
+    fit_head(name, full, 200)
+    assert name.text() != full and "…" in name.text()
 
 
 if __name__ == "__main__":

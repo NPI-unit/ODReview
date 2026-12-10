@@ -43,7 +43,7 @@ from .batch import mag_order
 from .cellpanel import CellPanel, Fold, chip, edit_note, state_of
 from .style import T, apply_look
 from .studies import StudyPicker, _clear_layout
-from .review_mode import DecisionPill, NucleusCard, OnResize, StepBar, ToolRail, fit_head, zooms
+from .review_mode import DecisionPill, NucleusCard, OnResize, ToolRail, fit_head, zooms
 from .view import LEGEND, TOOL_DRAW, TOOL_NOTE, TOOL_SELECT, ImageView, legend_icon
 from .docking import CENTER, LEFT, RIGHT, Panels
 from .palette import reveal
@@ -323,9 +323,6 @@ class MainWindow(QMainWindow):
         col = QWidget(); cl = QVBoxLayout(col); cl.setContentsMargins(0, 0, 0, 8); cl.setSpacing(0)
         outer.addWidget(col, 1)
         cl.addWidget(head_c)
-        self.steps = StepBar(self.set_round)                # in the header: name | rounds | view
-        self.steps.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)    # never squeezed: fit_head shortens it
-        tl.insertWidget(1, self.steps)
         OnResize(head_c, self._fit_head)
         inner = QVBoxLayout(); inner.setContentsMargins(10, 10, 10, 0)
         panes = QHBoxLayout(); panes.setSpacing(2)
@@ -621,7 +618,7 @@ class MainWindow(QMainWindow):
             ic.setPixmap(legend_icon(kind, alpha if (kind == "keep" and on) else 0.0))
 
     def _fit_head(self) -> None:
-        fit_head(self.crumb, self._crumb_full, self.steps, self.crumb.width() + self.steps.width())
+        fit_head(self.crumb, self._crumb_full, self.crumb.width())
 
     def _build_shortcuts(self) -> None:
         keys = {
@@ -648,7 +645,7 @@ class MainWindow(QMainWindow):
     def _set_enabled(self, on: bool) -> None:
         for w in (self.method_combo, self.thr_spin, self.cb_only_this, self.b_more,
                   self.b_discard, self.b_redraw, self.b_delete, self.b_done, self.b_confirm,
-                  self.b_confirm_all, self.b_note, self.rail, self.steps):
+                  self.b_confirm_all, self.b_note, self.rail):
             w.setEnabled(on)
 
     # ── study ───────────────────────────────────────────────
@@ -1163,7 +1160,7 @@ class MainWindow(QMainWindow):
             v2.set_pixmap(self._base(self.split_combo.currentData()))
             v2.set_cells(self.result.labels, self.result.rows, self.selected)
             v2.set_marks(self.review.marks)
-            v2.set_proposals((self.review.proposals or []) if self.round >= 2 and self._pale_round() else [], self.sel_prop)
+            v2.set_proposals((self.review.proposals or []) if self._pale_round() else [], self.sel_prop)
             v2.set_contours_visible(self.view.contours_visible); v2.set_fields_visible(self.view.fields_visible)
             v2.set_fill(self.view.fill_kept, self.view.fill_alpha)
             self._draw_fields()
@@ -1751,8 +1748,8 @@ class MainWindow(QMainWindow):
             return
         if self.review.reviewed:
             self._next_unfinished(); return
-        if self.round < 3:
-            self.set_round(self.round + 1); return
+        if self.round < 3:                         # first Enter: the whole image, to draw missed nuclei
+            self.set_round(3); return
         c = self._round_counts()
         left = (c[1][1] - c[1][0]) + ((c[2][1] - c[2][0]) if c[2] else 0)
         if left:
@@ -2022,8 +2019,12 @@ class MainWindow(QMainWindow):
         self._update_review()
 
     def _done_text(self) -> None:
-        self.b_done.setText("↺ Undo Reviewed" if self.review.reviewed else
-                            "Finish image (Enter)" if self.round == 3 else "Next round (Enter)")
+        if self.review.reviewed:
+            self.b_done.setText("↺ Undo Reviewed"); return
+        c = self._round_counts()
+        left = (c[1][1] - c[1][0]) + ((c[2][1] - c[2][0]) if c[2] else 0)
+        self.b_done.setText(tr("Finish image, {n} open", n=left) if left else tr("Finish image"))
+        self.b_done.setToolTip("Enter")
 
     def _update_review(self) -> None:
         """Steps, pale candidates, nucleus card and pill after any change."""
@@ -2031,10 +2032,8 @@ class MainWindow(QMainWindow):
             return
         self._done_text()
         props = self.review.proposals or []
-        self.steps.steps[2].setVisible(self._pale_round())
-        self.steps.set(self.round, self._round_counts())
         self._fit_head()
-        self.view.set_proposals(props if self.round >= 2 and self._pale_round() else [], self.sel_prop)
+        self.view.set_proposals(props if self._pale_round() else [], self.sel_prop)   # pale ones dashed from the start
         on_prop = 0 <= self.sel_prop < len(props)
         show = not on_prop and (self.round != 3 or self._row(self.selected) is not None)
         self.panel.head.setVisible(show); self.panel.details.setVisible(show)
@@ -2057,7 +2056,7 @@ class MainWindow(QMainWindow):
             self.card.set_unsure(unsure)
             self.card.show_whole([(len(rv.confirmed), "Approved nuclei"), (sum(p["state"] == "approved" for p in props), "Of these pale"),
                                   (drawn, "Drawn by hand"), (len(rv.discarded) + sum(p["state"] == "rejected" for p in props), "Rejected")],
-                                 "")
+                                 tr("Missed a nucleus? Draw it with the pen. Enter finishes the image."))
         elif self.round == 2:
             done, total = self._round_counts()[2] or (0, 0)
             if on_prop:
@@ -2071,9 +2070,9 @@ class MainWindow(QMainWindow):
                 self.card.show_message("Pale nuclei", "Not searched yet for this image: File › Segmentation … "
                                        "finds the pale candidates.")
             elif not props:
-                self.card.show_message("Pale nuclei", "The models found no pale nucleus here. Go on with the whole image (G).")
+                self.card.show_message("Pale nuclei", "The models found no pale nucleus here. Enter: check for missed nuclei.")
             else:
-                self.card.show_message("Pale nuclei", f"All {total} candidates decided. Go on with the whole image (G).", done, total)
+                self.card.show_message("Pale nuclei", f"All {total} candidates decided. Enter: check for missed nuclei.", done, total)
         else:
             ids = self._queue()
             done, total = self._round_counts()[1]
