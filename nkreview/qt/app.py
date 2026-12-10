@@ -48,6 +48,8 @@ from .docking import CENTER, LEFT, RIGHT, Docks
 from .palette import reveal
 from ..i18n import tr
 from .worker import CellposeWorker
+from .. import sidebar_model as sb
+from .sidebar import PROGRESS as sb_PROGRESS
 
 METHOD_LABELS = {METHOD_HYBRID: "Hybrid (Cellpose + OD edge)",
                  METHOD_CELLPOSE: "Model contour only",
@@ -61,7 +63,7 @@ COLUMNS = [("cell", "#"), ("status", "Status"), ("od", "OD"), ("i0", "I₀"),
 ST_WAIT, ST_RUN, ST_SEG, ST_DONE, ST_ERR = "○", "◐", "●", "✔", "✕"
 LIST_FILTERS = {"all": "All", "open": "Open", "warn": "⚠ I₀", "confirmed": "✔ Confirmed",
                 "discarded": "Discarded"}
-FILTERS = {"all": "All", "open": "◐ Not finished", "unsegmented": "○ Not segmented", "in_progress": "● In progress",
+FILTERS = {"all": "All images", "open": "Open only", "hidden": "Hidden", "unsegmented": "○ Not segmented", "in_progress": "● In progress",
            "finished": "✔ Finished", "with_notes": "❝ With notes", "outdated": "⟲ Outdated"}
 OUTDATED_HINT = "Made with an older workflow: decisions kept, contours may differ."
 ALL_MARKERS = ""
@@ -112,7 +114,9 @@ class MainWindow(QMainWindow):
         self.images: list[ImageInfo] = []
         self.visible: list[int] = []            # indices into images, in tree order
         self.marker = ALL_MARKERS
-        self.filter_mode = "all"
+        self.filter_mode = _recall("sidebar_filter") if _recall("sidebar_filter") in FILTERS else "all"
+        self._group: dict[int, str] = {}           # image -> its subject row in the sidebar
+        self._side: dict[int, str] = {}            # image -> open / started / finished / hidden
         self.mag_filter = ""                    # "" = every magnification
         self.idx = -1
         self.img: np.ndarray | None = None
@@ -176,14 +180,29 @@ class MainWindow(QMainWindow):
         ll.setSpacing(6)
         self.b_study = QPushButton("Choose study"); self.b_study.setObjectName("study")
         self.b_study.clicked.connect(self.choose_study)
+        from .icons import icon
+        from .sidebar import ProgressDelegate
+        top = QHBoxLayout(); top.setContentsMargins(0, 0, 0, 0); top.setSpacing(4)
         self.filter_btn = QPushButton(objectName="filterButton")   # marker + status in one menu, one tick each
         self.filter_btn.setMenu(QMenu(self.filter_btn))
-        ll.addWidget(self.filter_btn)
+        top.addWidget(self.filter_btn, 1)
+        self.b_hide_side = QToolButton(objectName="sideHide"); self.b_hide_side.setAutoRaise(True)
+        self.b_hide_side.setToolTip(tr("Hide Sidebar") + "  (⌃⌘S)")
+        self.b_hide_side.setAccessibleName(tr("Hide Sidebar"))
+        top.addWidget(self.b_hide_side)
+        ll.addLayout(top)
+        self.b_next_open = QPushButton(tr("Next Open Image") + "    ⇧N", objectName="nextOpen")
+        self.b_next_open.setFocusPolicy(Qt.NoFocus)
+        self.b_next_open.clicked.connect(self.next_open_image)
+        ll.addWidget(self.b_next_open)
         self.tree = QTreeWidget(); self.tree.setHeaderHidden(True); self.tree.setColumnCount(2)
         self.tree.header().setStretchLastSection(False)
         self.tree.header().setSectionResizeMode(0, QHeaderView.Stretch)
         self.tree.header().setSectionResizeMode(1, QHeaderView.ResizeToContents)
         self.tree.setFocusPolicy(Qt.NoFocus)
+        self.tree.setItemDelegateForColumn(0, ProgressDelegate(self.tree))
+        self.tree.itemExpanded.connect(lambda h: self._fold(h, False))
+        self.tree.itemCollapsed.connect(lambda h: self._fold(h, True))
         self.drop_hint = QLabel(tr("Drop images or folders"), self.tree, objectName="dropHint")
         self.drop_hint.setAlignment(Qt.AlignCenter); self.drop_hint.hide()
         self.setAcceptDrops(True)                  # files and folders dropped anywhere on the window
@@ -192,6 +211,10 @@ class MainWindow(QMainWindow):
         self.tree.setContextMenuPolicy(Qt.CustomContextMenu)
         self.tree.customContextMenuRequested.connect(self._tree_menu)
         ll.addWidget(self.tree, 1)
+        self.hidden_note = QLabel("", objectName="caption", wordWrap=True)
+        self.hidden_note.linkActivated.connect(lambda _: self._set_filter(mode="all"))
+        self.hidden_note.hide()
+        ll.addWidget(self.hidden_note)
         self.b_settings = QPushButton("Settings", objectName="navItem"); self.b_settings.setToolTip("Study settings (⌘,)")
         self.b_settings.clicked.connect(self.open_settings)
 
@@ -272,6 +295,9 @@ class MainWindow(QMainWindow):
         inner.addLayout(panes, 1)
         legend = self._build_legend(); legend.hide(); inner.addWidget(legend)   # kept for its refs, not shown
         inner.addWidget(self.banner)
+        from .sidebar import Toast
+        self.toast = Toast(self._back_from_toast)
+        inner.insertWidget(0, self.toast)
         cl.addLayout(inner, 1)
 
         # right: fixed head (image, progress, tabs), Nucleus | List | Notes, fixed foot
@@ -467,6 +493,40 @@ class MainWindow(QMainWindow):
         m.insertAction(first, a_reset)
         m.insertSeparator(first)
 
+        # Go › Next Open Image (⇧N; N alone is the note for a nucleus)
+        m_go = QMenu(tr("Go"), self)
+        self.menuBar().insertMenu(self.menuBar().actions()[-1], m_go)
+        a_next = m_go.addAction(tr("Next Open Image"), self.next_open_image)
+        a_next.setShortcut(QKeySequence("Shift+N"))
+        self.addAction(a_next)
+
+        # collapsed sidebar: a 40 px strip with show, next open image and the subject's ring
+        from PySide6.QtWidgets import QToolBar as _TB
+        from .sidebar import SubjectBadge
+        strip = self.side_strip = _TB(tr("Images"), objectName="sideStrip")
+        strip.setMovable(False); strip.setFloatable(False); strip.setOrientation(Qt.Vertical)
+        strip.toggleViewAction().setVisible(False)
+        side = self.docks.toggle_action("images")
+        self.b_show_side = QToolButton(objectName="sideHide"); self.b_show_side.setAutoRaise(True)
+        self.b_show_side.setToolTip(tr("Show Sidebar") + "  (⌃⌘S)"); self.b_show_side.setAccessibleName(tr("Show Sidebar"))
+        self.b_strip_next = QToolButton(objectName="sideHide"); self.b_strip_next.setAutoRaise(True)
+        self.b_strip_next.setToolTip(tr("Next Open Image") + "  (⇧N)"); self.b_strip_next.setAccessibleName(tr("Next Open Image"))
+        self.b_strip_next.clicked.connect(self.next_open_image)
+        self.badge = SubjectBadge()
+        for w in (self.b_show_side, self.b_strip_next, self.badge):
+            strip.addWidget(w)
+        self.addToolBar(Qt.LeftToolBarArea, strip)
+        if side is not None:
+            # the panel listens to triggered, not to setChecked
+            self.b_hide_side.clicked.connect(lambda: side.trigger() if side.isChecked() else None)
+            self.b_show_side.clicked.connect(lambda: None if side.isChecked() else side.trigger())
+            side.toggled.connect(lambda on: strip.setVisible(not on))
+            strip.setVisible(not side.isChecked())
+        else:
+            strip.hide(); self.b_hide_side.hide()
+        self._icon_buttons += [(self.b_hide_side, "sidebar"), (self.b_show_side, "sidebar"),
+                               ]
+
     def _show_zoom(self) -> None:
         z = self.view.transform().m11()
         self.zoom_label.setText(f"Zoom {round(z * 100)} %" if self.img is not None else "")
@@ -477,6 +537,9 @@ class MainWindow(QMainWindow):
         col = QApplication.palette().color(QPalette.ButtonText).name()
         for b, name in self._icon_buttons:
             b.setIcon(icon(name, col))
+        for b in (self.b_next_open, getattr(self, "b_strip_next", None)):
+            if b is not None:
+                b.setIcon(icon("next", T()["accent_primary"]))
 
     def changeEvent(self, e) -> None:
         if e.type() == QEvent.PaletteChange and hasattr(self, "_icon_buttons"):
@@ -586,6 +649,7 @@ class MainWindow(QMainWindow):
             self.marker = marker
         if mode is not None:
             self.filter_mode = mode
+            _remember(sidebar_filter=mode)         # this computer keeps the filter (spec 003, local)
         self._build_tree()
         if self.visible and self.idx not in self.visible:
             self.go_to(self.visible[0])
@@ -656,7 +720,7 @@ class MainWindow(QMainWindow):
 
     def _build_tree(self) -> None:
         self.tree.blockSignals(True)
-        self.tree.clear(); self._items.clear(); self.visible = []
+        self.tree.clear(); self._items.clear(); self.visible = []; self._heads = {}
         mode = self.filter_mode
         markers = self.study.markers(self.images)
         if self.marker not in markers:
@@ -679,23 +743,16 @@ class MainWindow(QMainWindow):
             per_mag[obj] = per_mag.get(obj, 0) + 1
             if self.mag_filter and obj != self.mag_filter:
                 continue
-            counts["all"] += 1; counts[state] += 1; counts["with_notes"] += noted; counts["open"] += state != "finished"
-            counts["outdated"] += old
+            hid = not self._counted(i)
+            counts["all"] += 1; counts[state] += 1; counts["with_notes"] += noted; counts["outdated"] += old
+            counts["open"] += state != "finished" and not hid; counts["hidden"] += hid
             if mode != "all" and not (noted if mode == "with_notes" else old if mode == "outdated" else
-                                      state != "finished" if mode == "open" else state == mode):
+                                      hid if mode == "hidden" else
+                                      (state != "finished" and not hid) if mode == "open" else state == mode):
                 continue
             shown.append(i)
         self._save_progress()
         self._build_filter_menu(per_marker, counts, per_mag)
-        heads: dict = {}
-        tally: dict = {}                        # head path -> [finished, shown]
-        merged = []                 # "Treg" › "5hmc" reads as one row "Treg 5hmc": two levels fewer to open
-        for lv in levels:
-            if merged and (merged[-1], lv) == (ROLE_CELLTYPE, ROLE_MARKER):
-                merged[-1] = f"{ROLE_CELLTYPE}+{ROLE_MARKER}"
-            else:
-                merged.append(lv)
-        levels = merged
         if self._sets():                        # reference study: adapt / test on top
             levels = [SET_LEVEL] + levels
         val = lambda info, lv: ((self._set_of(info) or "other") if lv == SET_LEVEL else
@@ -703,33 +760,62 @@ class MainWindow(QMainWindow):
         key = lambda i: tuple(val(self.images[i], lv) for lv in levels)
         order = lambda i: tuple(mag_order(v) if lv == LEVEL_OBJECTIVE else v.lower()
                                 for lv, v in zip(levels, key(i)))
+        # Two levels at most (macOS sidebars): every grouping level goes into one subject row
+        self._group = {i: sb.header(v for v in key(i) if v != "unknown") for i in range(len(self.images))}
+        heads: dict = {}
+        folded = set(self._folded())
         for i in sorted(shown, key=lambda i: (order(i), not self._counted(i), self.images[i].marker,
                                               self.images[i].path.name)):
-            parent = None
-            fin = self._status_of(i) == ST_DONE
-            for depth, (lv, v) in enumerate(zip(levels, key(i))):
-                path = key(i)[:depth + 1]
-                if path not in heads:
-                    text = f"Subject {v}" if lv == ROLE_PROBAND else v
-                    h = QTreeWidgetItem([text, ""])
-                    f = h.font(0); f.setBold(depth < len(levels) - 1 or len(levels) == 1); h.setFont(0, f)
-                    h.setFlags(h.flags() & ~Qt.ItemIsSelectable)
-                    (parent.addChild(h) if parent else self.tree.addTopLevelItem(h))
-                    h.setExpanded(True)
-                    heads[path] = h; tally[path] = [0, 0]
-                parent = heads[path]
-                tally[path][0] += fin; tally[path][1] += 1
+            g = self._group[i]
+            parent = heads.get(g)
+            if g and parent is None:
+                parent = heads[g] = QTreeWidgetItem([g, ""])
+                f = parent.font(0); f.setBold(True); parent.setFont(0, f)
+                parent.setFlags(parent.flags() & ~Qt.ItemIsSelectable)
+                self.tree.addTopLevelItem(parent)
             it = QTreeWidgetItem(["", ""])
             it.setData(0, Qt.UserRole, i)
             (parent.addChild(it) if parent else self.tree.addTopLevelItem(it))
             self._items[i] = it
             self.visible.append(i)
             self._refresh_item(i)
-        for path, h in heads.items():
-            h.setText(1, "{}/{}".format(*tally[path])); h.setForeground(1, QColor(T()["fg_muted"]))
+        self._heads = heads
+        for g, h in heads.items():
+            h.setExpanded(g not in folded or self._group.get(self.idx) == g)
+        self._refresh_heads()
+        gone = sorted({self._group[i] for i in range(len(self.images)) if i not in shown and self._group[i]}
+                      - set(heads)) if mode == "open" else []
+        self.hidden_note.setText(tr("{names} finished and not shown.", names=", ".join(gone[:3])
+                                    + (f" +{len(gone) - 3}" if len(gone) > 3 else ""))
+                                 + f' <a href="all">{tr("Show all images")}</a>')
+        self.hidden_note.setVisible(bool(gone))
+        self.filter_btn.setProperty("active", mode != "all" or bool(self.marker or self.mag_filter))
+        self.filter_btn.style().unpolish(self.filter_btn); self.filter_btn.style().polish(self.filter_btn)
         self.tree.blockSignals(False)
         if self.idx in self._items:
             self.tree.setCurrentItem(self._items[self.idx])
+        self._update_strip()
+
+    def _refresh_heads(self) -> None:
+        """Subject rows: finished of usable images, a bar under the name, a tick when all are done."""
+        for g, h in getattr(self, "_heads", {}).items():
+            done, n = sb.progress([i for i in range(len(self.images)) if self._group.get(i) == g], self._side)
+            h.setText(1, f"{done}/{n} ✓" if n and done >= n else f"{done}/{n}")
+            h.setForeground(1, QColor(T()["state_finished" if n and done >= n else "fg_muted"]))
+            h.setData(0, sb_PROGRESS, (done, n))
+
+    def _folded(self) -> list:
+        return (_recall("sidebar_folded") or {}).get(self.study.file or "", []) if self.study else []
+
+    def _fold(self, h, folded: bool) -> None:
+        """Remember which subjects are folded, per study, on this computer."""
+        if self.study is None or self.tree.signalsBlocked():
+            return
+        allf = _recall("sidebar_folded") or {}
+        mine = set(allf.get(self.study.file or "", []))
+        (mine.add if folded else mine.discard)(h.text(0))
+        allf[self.study.file or ""] = sorted(mine)
+        _remember(sidebar_folded=allf)
 
     # ── adapt / test sets and moving images (sidebar context menu) ──
     def _set_of(self, info) -> str:
@@ -840,14 +926,22 @@ class MainWindow(QMainWindow):
         old = self._is_outdated(rv)
         off = not is_counted(info, rv, self.study.settings)
         t = T()
-        name, col = {ST_WAIT: ("st_wait", "fg_muted"), ST_RUN: ("st_run", "accent_warn"), ST_SEG: ("st_seg", "fg_secondary"),
+        started = st in (ST_SEG, ST_WAIT) and bool(rv.decisions)
+        self._side[i] = (sb.HIDDEN if off else sb.FINISHED if st == ST_DONE else
+                         sb.STARTED if started else sb.OPEN)
+        # the shape says the state, the colour only supports it (mockup sidebar.html)
+        name, col = {ST_WAIT: ("st_wait", "fg_muted"), ST_RUN: ("st_run", "accent_warn"), ST_SEG: ("st_wait", "fg_secondary"),
                      ST_DONE: ("st_done", "state_finished"), ST_ERR: ("st_err", "accent_error")}[st]
+        if started:
+            name, col = "st_run", "accent_primary"
         from .icons import icon
         it.setIcon(0, icon("st_off" if off else name, t["fg_muted" if off else col], 14))
-        it.setText(0, f"{info.path.name}{sun}{noted}")
+        g = self._group.get(i, "")
+        it.setText(0, f"{sb.short_name(info.path.stem, g.split(', ')) if g else info.path.name}{sun}{noted}")
+        f = it.font(0); f.setStrikeOut(off); it.setFont(0, f)
         it.setForeground(0, QColor(T()["fg_muted"]) if off else QColor(self.palette().text().color()))
-        what = {ST_WAIT: "Not segmented", ST_RUN: "Running", ST_SEG: "Segmented", ST_DONE: "Reviewed",
-                ST_ERR: "Failed"}[st] + (", not counted (E)" if off else "")
+        what = {ST_WAIT: "Not segmented", ST_RUN: "Running", ST_SEG: "Started" if started else "Segmented",
+                ST_DONE: "Reviewed", ST_ERR: "Failed"}[st] + (", hidden: not counted (E)" if off else "")
         if old:
             from ..i18n import tr
             what += "\n" + tr(OUTDATED_HINT)
@@ -859,6 +953,8 @@ class MainWindow(QMainWindow):
         if old:                             # in the narrow right column: never cut off like a suffix
             it.setText(1, f"⟲ {it.text(1)}".strip()); it.setForeground(1, QColor(T()["accent_warn"]))
             it.setToolTip(1, it.toolTip(0))
+        if self._heads:                          # one image changed: its subject's count and bar too
+            self._refresh_heads(); self._update_strip()
 
     def _tree_changed(self, cur, _prev) -> None:
         if cur is None:
@@ -884,6 +980,7 @@ class MainWindow(QMainWindow):
         info = self.images[i]
         self.img = load_image(info.path)
         self.review = Review.load(info.folder, info.path)
+        self._update_strip()
         self._take_pale(info)
         self.undo_stack.clear()
         self.selected = 0
@@ -1435,15 +1532,39 @@ class MainWindow(QMainWindow):
         self._next_unfinished()
 
     def _next_unfinished(self) -> None:
-        """The next image in the list that is not finished yet (wrapping round)."""
-        order = self.visible
-        if self.idx not in order:
+        """After finishing an image: on to the next open one (spec 003: automatically)."""
+        self.next_open_image()
+
+    def next_open_image(self) -> None:
+        """⇧N: the next image neither finished nor hidden, first in this subject, then the next
+        subject; crossing into another subject folds the finished one and says so above the image."""
+        if not self.visible:
             return
-        k = order.index(self.idx)
-        for i in order[k + 1:] + order[:k]:
-            info = self.images[i]
-            if not Review.load(info.folder, info.path).reviewed:
-                self.go_to(i); return
+        here = self.idx
+        i, crossed = sb.next_open(self.visible, here, self._side, self._group)
+        if i is None:
+            self.status.setText(tr("All images are finished.")); return
+        old = self._group.get(here, "")
+        self.go_to(i)
+        if crossed and old:
+            done, n = sb.progress([k for k in self._group if self._group[k] == old], self._side)
+            if n and done >= n and old in self._heads:
+                self._heads[old].setExpanded(False)
+            self.toast.show_text(tr("{old} finished. Continuing with {new}.", old=old, new=self._group.get(i, ""))
+                                 if n and done >= n else tr("Continuing with {new}.", new=self._group.get(i, "")))
+            self._toast_back = here
+
+    def _back_from_toast(self) -> None:
+        if getattr(self, "_toast_back", None) is not None and 0 <= self._toast_back < len(self.images):
+            self.go_to(self._toast_back)
+
+    def _update_strip(self) -> None:
+        """The collapsed sidebar's ring and subject name follow the open image."""
+        if not hasattr(self, "badge"):
+            return
+        g = self._group.get(self.idx, "")
+        done, n = sb.progress([k for k in self._group if self._group[k] == g], self._side) if g else (0, 0)
+        self.badge.set(g, done, n)
 
     def _save_study(self) -> None:
         self.study.save()

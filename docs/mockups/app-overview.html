@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ODReview – Übersicht: Ablauf, Einstellungen, Prüfmodell</title>
+<style>
+:root{--bg:#F2F4F7;--panel:#FFFFFF;--alt:#E8ECF2;--fg:#1A2233;--fg2:#5A6577;--line:#D5DBE5;--acc:#2161D9;--soft:#E4ECFB;--ok:#1B7A4D;--oksoft:#E3F2EA;--warn:#975E0C;--warnsoft:#FBF0DD;--err:#B3261E}
+.dark{--bg:#232C3B;--panel:#1F2837;--alt:#2A3447;--fg:#E8ECF2;--fg2:#98A2B3;--line:#3A4659;--acc:#5B9CFF;--soft:#24364F;--ok:#4CC596;--oksoft:#1E3A30;--warn:#F5A742;--warnsoft:#3A3020;--err:#FF8A80}
+*{box-sizing:border-box}
+body{margin:0;font:13px/1.5 -apple-system,BlinkMacSystemFont,"SF Pro Text","Helvetica Neue",sans-serif;background:var(--bg);color:var(--fg)}
+header{display:flex;align-items:center;gap:12px;padding:16px 24px;position:sticky;top:0;background:var(--bg);z-index:2;border-bottom:1px solid var(--line)}
+header h1{font-size:16px;margin:0 auto 0 0}
+nav a{color:var(--acc);text-decoration:none;margin-right:14px;font-size:12px}
+.seg{display:inline-flex;background:var(--alt);border-radius:8px;padding:2px}
+.seg button{border:0;background:transparent;color:var(--fg2);font:inherit;padding:5px 12px;border-radius:6px;cursor:pointer}
+.seg button.on{background:var(--panel);color:var(--fg);font-weight:600}
+main{max-width:1180px;margin:0 auto;padding:8px 24px 60px}
+h2{font-size:15px;margin:32px 0 6px}
+p.lead{color:var(--fg2);margin:0 0 14px;max-width:820px}
+/* flow */
+.flow{display:flex;align-items:stretch;gap:0;overflow-x:auto;padding-bottom:6px}
+.node{flex:1;min-width:0;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px 14px}
+.node h3{font-size:13px;margin:0 0 4px;display:flex;gap:6px;align-items:center}
+.node .n{width:20px;height:20px;border-radius:50%;background:var(--acc);color:#fff;display:grid;place-items:center;font-size:11px;flex:none}
+.dark .node .n{color:#1B2330}
+.node p{margin:0;font-size:12px;color:var(--fg2)}
+.node .where{margin-top:8px;font-size:11px;color:var(--acc)}
+.arr{align-self:center;color:var(--fg2);padding:0 3px;font-size:18px}
+.node.hl{border-color:var(--acc);box-shadow:0 0 0 1px var(--acc)}
+/* settings map */
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px 14px}
+.card h3{font-size:13px;margin:0 0 2px}
+.card .sub{font-size:11px;color:var(--fg2);margin-bottom:8px}
+.card ul{margin:0;padding-left:16px}.card li{margin:2px 0}
+.tag{display:inline-block;font-size:10px;border-radius:5px;padding:1px 6px;margin-left:4px;vertical-align:1px}
+.tag.res{background:var(--warnsoft);color:var(--warn)}
+.tag.view{background:var(--soft);color:var(--acc)}
+kbd{font:11px ui-monospace,Menlo,monospace;background:var(--alt);border:1px solid var(--line);border-radius:4px;padding:0 4px}
+/* checker */
+.chk{display:grid;grid-template-columns:1fr 40px 1fr 40px 1fr 40px 1fr;align-items:center}
+.col{display:flex;flex-direction:column;gap:6px}
+.box{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:8px 10px;font-size:12px}
+.box b{display:block;font-size:12px}
+.box small{color:var(--fg2)}
+.box.ft{border-color:var(--ok);background:var(--oksoft)}
+.box.q{border-color:var(--warn);background:var(--warnsoft)}
+.mid{text-align:center;color:var(--fg2);font-size:18px}
+.note{background:var(--panel);border:1px solid var(--line);border-left:3px solid var(--warn);border-radius:8px;padding:10px 14px;margin-top:12px}
+.note li{margin:3px 0}
+table{border-collapse:collapse;font-size:12px;margin-top:8px}
+td,th{border-bottom:1px solid var(--line);padding:4px 10px;text-align:left}
+th{color:var(--fg2);font-weight:600}
+</style></head><body>
+<header><h1>ODReview – wie die App heute arbeitet</h1>
+<nav><a href="#flow">Ablauf</a><a href="#where">Einstellungen</a><a href="#check">Prüfmodell</a><a href="#weak">Schwachstellen</a></nav>
+<span class="seg" id="m"><button class="on" data-m="l">Light</button><button data-m="d">Dark</button></span></header>
+<main>
+
+<h2 id="flow">1. Der Weg eines Bildes</h2>
+<p class="lead">Von der Studie bis zur Tabelle. Rechnen passiert nur an einer Stelle: <b>File › Segmentation …</b>. Ein Bild öffnen liest nur, was dort vorbereitet wurde.</p>
+<div class="flow">
+ <div class="node"><h3><span class="n">1</span>Studie</h3><p>Name, Zielobjekt (Kern), Vorlage. Eine Studie = Ordner + Einstellungen.</p><div class="where">File › Choose Study … (Studienkarten)</div></div>
+ <span class="arr">→</span>
+ <div class="node"><h3><span class="n">2</span>Bilder</h3><p>Ordner verknüpfen oder Dateien hineinziehen (verknüpfen/kopieren). Dateinamen in Rollen zerlegen, Vergrößerung aus XMP.</p><div class="where">Ablauf › Images, Drag and Drop</div></div>
+ <span class="arr">→</span>
+ <div class="node hl"><h3><span class="n">3</span>Segmentation</h3><p>Pro Bild einmal: Kernkonturen (ft oder InstanSeg), Kontrastbild (JPEG), blasse Kandidaten (4 Modelle + Prüfmodell).</p><div class="where">File › Segmentation … › Start</div></div>
+ <span class="arr">→</span>
+ <div class="node"><h3><span class="n">4</span>Review</h3><p>Runde 1 gefärbte Kerne, Runde 2 blasse Kandidaten, Runde 3 ganzes Bild mit Stift. Bestätigen <kbd>C</kbd> Ablehnen <kbd>X</kbd> Unsicher <kbd>U</kbd>.</p><div class="where">Tab Bild, Werkzeugleiste links</div></div>
+ <span class="arr">→</span>
+ <div class="node"><h3><span class="n">5</span>I₀ und OD</h3><p>Hintergrund I₀ pro Zelle oder Bild (Felder), OD pro bestätigtem Kern auf dem Original.</p><div class="where">Ablauf › I₀ fields, Measure OD</div></div>
+ <span class="arr">→</span>
+ <div class="node"><h3><span class="n">6</span>Export</h3><p>summary.csv und Tabellen, nur geprüfte Bilder, optional mit Ausgeschlossenen.</p><div class="where">File › Export …</div></div>
+</div>
+<p class="lead" style="margin-top:10px">Gespeichert wird pro Bild in <code>&lt;Ordner&gt;/.nk_cache/</code>: <code>_review.json</code> (deine Entscheidungen), <code>_cellpose.npz</code> (Konturen), <code>_contrast.jpg</code>, <code>_pale.json</code>. Studien, Vorlagen, Modelle und Prüfmodelle liegen im App-Ordner (Application Support/NKReview).</p>
+
+<h2 id="where">2. Wo man was einstellt</h2>
+<p class="lead">Heute an vier Orten. <span class="tag res">ändert Ergebnisse</span> = nach der Änderung muss neu segmentiert oder gemessen werden. <span class="tag view">nur Anzeige</span> = ändert keine Zahl.</p>
+<div class="grid">
+ <div class="card"><h3>Einstellungen-Fenster</h3><div class="sub">Knopf Settings oben rechts, <kbd>⌘,</kbd></div>
+  <ul><li>General: Name, Sprache, Gruppen, Klassen</li>
+  <li>Sidebar and Labels: wie die Bilder-Leiste gruppiert <span class="tag view">nur Anzeige</span></li>
+  <li>Templates: Studie als Vorlage sichern</li>
+  <li>Appearance: Konturfarben, Panels abtrennbar, Hell/Dunkel <span class="tag view">nur Anzeige</span></li></ul></div>
+ <div class="card"><h3>Tab Ablauf (Inspektor rechts)</h3><div class="sub">Klick auf einen Schritt öffnet seine Seite</div>
+  <ul><li>Images: Ordner, Dateinamen-Rollen</li>
+  <li>Objective / Detect nuclei: Vergrößerung, Größengrenzen, Kernmodell (ft/InstanSeg) <span class="tag res">ändert Ergebnisse</span></li>
+  <li>I₀ fields / Measure OD: Färbung, I₀-Felder <span class="tag res">ändert Ergebnisse</span></li>
+  <li>Export: Schwellen für positiv/negativ <span class="tag res">ändert Ergebnisse</span></li>
+  <li>Vorlage „Kern-OD wie bisher“ oder „Zweistufige Erkennung“, Vorschau am Beispielbild</li></ul></div>
+ <div class="card"><h3>Menüs</h3><div class="sub">oben in der Menüleiste</div>
+  <ul><li>File: Choose Study, Segmentation …, Export …</li>
+  <li>View: Brightness and Contrast <kbd>B</kbd> <span class="tag view">nur Anzeige</span>, Enhanced Contrast <kbd>K</kbd>, Wie die OD gemessen wird <kbd>F1</kbd></li>
+  <li>Image: Rechtsklick-Menü auf dem Bild</li>
+  <li>Suche <kbd>⌘K</kbd>: springt zu Bildern, Kernen, Einstellungen</li></ul></div>
+ <div class="card"><h3>Fenster Bild</h3><div class="sub">die Arbeitsfläche, mit der du zufrieden bist</div>
+  <ul><li>Werkzeugleiste: Entscheiden, Bearbeiten (Auswahl, Stift, I₀-Feld, Notiz), Ansicht (Kontrast, Outlines, I₀ fields, Split, Fit)</li>
+  <li>Ansicht oben: Original, Enhanced contrast, Grey OD, DAB <kbd>D</kbd></li>
+  <li>Runden 1/2/3 oben, Inspektor rechts: Nucleus, List, Notes</li>
+  <li>Trackpad: zwei Finger zoomen und verschieben</li></ul></div>
+</div>
+
+<h2 id="check">3. Das Prüfmodell (Checker)</h2>
+<p class="lead">Es gehört nur zu <b>Runde 2</b>, den blassen Kandidaten. Es findet selbst keine Kerne. Mehrere Modelle schlagen Objekte vor, das Prüfmodell schätzt für jedes, wie wahrscheinlich es ein Kern ist, und wirft unwahrscheinliche weg.</p>
+<div class="chk">
+ <div class="col">
+  <div class="box ft"><b>Studien-Segmentierung</b><small>heute ft; heißt im Code noch „dab“</small></div>
+  <div class="box"><b>InstanSeg, Original</b><small>instanseg_rgb</small></div>
+  <div class="box"><b>Cellpose 3 nuclei, Kontrastbild</b><small>nuclei</small></div>
+  <div class="box"><b>InstanSeg, Kontrastbild</b><small>instanseg</small></div>
+ </div>
+ <div class="mid">→</div>
+ <div class="col"><div class="box"><b>Zusammenführen</b><small>Überlappen sich zwei Vorschläge mit IoU ≥ 0,3, sind sie derselbe Kern. Je Objekt wird gemerkt, welche Modelle es vorgeschlagen haben („votes“).</small></div></div>
+ <div class="mid">→</div>
+ <div class="col"><div class="box q"><b>Prüfmodell</b><small>150 Entscheidungsbäume (Gradient Boosting). Merkmale je Objekt: Fläche, Form (Solidity, Exzentrizität), Helligkeit innen/Ring, Kontrast, Kante, Dunkelheit, Anzahl Modelle und welche. Ergebnis: Wahrscheinlichkeit 0–1, Schwelle 0,05.</small></div>
+  <div class="box"><small>Was die Studien-Segmentierung gefunden hat, bleibt immer (Regel „nie weniger als vorher“).</small></div></div>
+ <div class="mid">→</div>
+ <div class="col"><div class="box"><b>Blasse Kandidaten</b><small>Nur was zu weniger als 20 % in einem schon gezeigten Kern liegt. Das sind die Kandidaten in Runde 2.</small></div></div>
+</div>
+<table><tr><th>Aktive Version</th><th>trainiert auf</th><th>Test (Referenz, Prüfteil)</th></tr>
+<tr><td>20261207-165816</td><td>4 Bilder der Referenzstudie (Anpassungsteil)</td><td>28 von 31 dunklen Kernen, 39 Fehlvorschläge (1,4 je echtem Kern); Ziel nicht erreicht</td></tr></table>
+<p class="lead" style="margin-top:6px">Training außerhalb der Sitzung: <code>adapt/checker_data.py</code> sammelt Merkmale aus deinen Entscheidungen, <code>adapt/fit_checker.py</code> trainiert, <code>detectors/&lt;Datum&gt;/</code> hält Version und Zahlen. Im Ablauf heißt der Schritt „Check“, Parameter „Checker: current“.</p>
+
+<h2 id="weak">4. Was dabei unklar oder schief ist</h2>
+<div class="note"><ul>
+ <li><b>Das Prüfmodell kennt ft nicht.</b> Es wurde trainiert, als „dab“ noch die alte Segmentierung war. Heute steckt dort ft. Das Merkmal „by_dab“ bedeutet also etwas anderes als beim Training.</li>
+ <li><b>ft ist kein eigener Vorschlag.</b> ft liefert die Konturen der Runde 1. In Runde 2 schlagen nur die drei alten Modelle vor. In der Blind-Prüfung hat ft allein 60 von 73 blassen Kernen gefunden.</li>
+ <li><b>Der Ablauf zeigt nicht, was läuft.</b> Die Vorlage „Zweistufige Erkennung“ listet die vier alten Modelle; ft taucht nur in den Einstellungen des Schritts „Detect nuclei“ auf. Ob Runde 2 an ist, entscheidet der Schritt „Review“ (3 Runden).</li>
+ <li><b>Einstellungen an zwei Orten.</b> Ein Teil im Einstellungen-Fenster, ein Teil im Inspektor des Ablaufs, dort eng.</li>
+ <li><b>Feedback geht nur von Hand zurück.</b> Deine Entscheidungen werden gespeichert, aber das Prüfmodell neu trainieren geht nur per Skript.</li>
+</ul></div>
+</main>
+<script>document.querySelectorAll('#m button').forEach(b=>b.onclick=()=>{document.querySelectorAll('#m button').forEach(x=>x.classList.toggle('on',x===b));document.body.classList.toggle('dark',b.dataset.m==='d')})</script>
+</body></html>

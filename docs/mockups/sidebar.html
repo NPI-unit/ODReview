@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ODReview – Image sidebar (US1 mockup)</title>
+<style>
+/* tokens: nkreview/theme.py palette + style.tokens(), light and dark */
+:root{--bg:#FAFBFC;--fg:#1A2233;--fg2:#5A6577;--muted:#616B7C;--panel:#FFFFFF;--side:#F2F4F7;--side2:#E8ECF2;--border:#E3E7EE;--acc:#2161D9;--soft:#E9EFFB;--ok:#1B7A4D;--warn:#975E0C;--err:#B83A3A;--hover:#E8ECF2;--onacc:#FFFFFF}
+.dark{--bg:#1B2330;--fg:#E8ECF2;--fg2:#98A2B3;--muted:#969DAA;--panel:#1F2837;--side:#232C3B;--side2:#2A3447;--border:#364152;--acc:#5B9CFF;--soft:#25344B;--ok:#4CC596;--warn:#F5A742;--err:#F26B6B;--hover:#2A3447;--onacc:#1B2330}
+*{box-sizing:border-box}
+body{margin:0;font:13px/1.4 -apple-system,BlinkMacSystemFont,"SF Pro Text","Helvetica Neue",sans-serif;background:var(--bg);color:var(--fg)}
+header{display:flex;align-items:center;gap:12px;padding:14px 24px;border-bottom:1px solid var(--border)}
+header h1{font-size:15px;margin:0 auto 0 0}
+.seg{display:inline-flex;background:var(--side2);border-radius:8px;padding:2px}
+.seg button{border:0;background:transparent;color:var(--fg2);font:inherit;padding:5px 12px;border-radius:6px;cursor:pointer}
+.seg button.on{background:var(--panel);color:var(--fg);font-weight:600}
+main{display:flex;gap:22px;padding:20px 24px;flex-wrap:wrap;align-items:flex-start}
+.state{display:flex;flex-direction:column;gap:8px}
+.state>p{margin:0;font-size:12px;color:var(--fg2);max-width:330px}
+.state>p b{color:var(--fg)}
+.win{display:flex;height:540px;border:1px solid var(--border);border-radius:10px;overflow:hidden;background:var(--panel)}
+/* sidebar */
+.side{width:250px;background:var(--side);border-right:1px solid var(--border);display:flex;flex-direction:column}
+.top{padding:10px 10px 6px;display:flex;flex-direction:column;gap:8px}
+.row1{display:flex;align-items:center;gap:6px}
+.row1 .title{font-weight:600;margin-right:auto}
+.ib{width:26px;height:26px;border-radius:6px;display:grid;place-items:center;color:var(--fg2);border:0;background:transparent}
+.ib:hover{background:var(--hover)}
+.pop{display:flex;align-items:center;justify-content:space-between;border:1px solid var(--border);background:var(--panel);border-radius:6px;padding:4px 8px;font-size:12px}
+.pop span{color:var(--fg2)}
+.next{display:flex;align-items:center;gap:8px;border:1px solid var(--border);background:var(--panel);border-radius:6px;padding:6px 8px;font-size:12px;font-weight:600}
+.next kbd{margin-left:auto}
+kbd{font:11px -apple-system,sans-serif;color:var(--fg2);border:1px solid var(--border);border-radius:4px;padding:0 5px;background:var(--side)}
+.list{flex:1;overflow:auto;padding:2px 6px 10px}
+.grp{display:flex;align-items:center;gap:6px;padding:7px 6px 2px;border-radius:6px;font-weight:600}
+.grp .chev{width:12px;color:var(--fg2);font-size:10px}
+.grp .cnt{margin-left:auto;font-weight:400;color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums}
+.grp .cnt.done{color:var(--ok)}
+.bar{height:3px;margin:3px 6px 4px 24px;background:var(--side2);border-radius:2px;overflow:hidden}
+.bar i{display:block;height:100%;background:var(--acc)}
+.bar.done i{background:var(--ok)}
+.item{display:flex;align-items:center;gap:8px;padding:5px 6px 5px 24px;border-radius:6px;font-variant-numeric:tabular-nums}
+.item:hover{background:var(--hover)}
+.item.cur{background:var(--soft);box-shadow:inset 2px 0 0 var(--acc)}
+.item .n{font-weight:500}
+.item .d{color:var(--muted);font-size:11px}
+.item .r{margin-left:auto;color:var(--muted);font-size:11px}
+.item.hid{opacity:.55}
+.item.hid .n{text-decoration:line-through}
+.tag{font-size:10px;border-radius:4px;padding:0 5px;background:var(--side2);color:var(--fg2)}
+svg.s{width:15px;height:15px;flex:none}
+.empty{margin:10px 6px;padding:10px;border:1px dashed var(--border);border-radius:8px;color:var(--fg2);font-size:12px}
+/* image area stub */
+.img{width:120px;display:flex;flex-direction:column;background:var(--panel)}
+.img .h{height:40px;border-bottom:1px solid var(--border)}
+.img .p{flex:1;margin:10px;border-radius:6px;background:linear-gradient(135deg,#c9c4bb,#b8b2a8)}
+.dark .img .p{background:linear-gradient(135deg,#5a5752,#4a4743)}
+/* strip */
+.strip{width:40px;background:var(--side);border-right:1px solid var(--border);display:flex;flex-direction:column;align-items:center;gap:10px;padding:8px 0}
+.vert{writing-mode:vertical-rl;transform:rotate(180deg);font-weight:600;font-size:12px;letter-spacing:.02em}
+.vert span{color:var(--muted);font-weight:400}
+/* banner (end of subject) */
+.wide{width:420px}
+.wide .h{display:flex;align-items:center;padding:0 10px;font-size:12px;gap:8px;height:auto;min-height:40px}
+.toast{margin:8px 10px 0;display:flex;align-items:center;gap:8px;background:var(--soft);color:var(--fg);border-radius:8px;padding:8px 10px;font-size:12px}
+.toast a{margin-left:auto;color:var(--acc);text-decoration:none;font-weight:600}
+.note{margin:4px 24px 24px;max-width:1100px;font-size:12px;color:var(--fg2);background:var(--panel);border:1px solid var(--border);border-radius:8px;padding:10px 14px}
+.note li{margin:3px 0}
+.legend{display:flex;gap:14px;flex-wrap:wrap;margin:0 24px 6px;font-size:12px;color:var(--fg2);align-items:center}
+.legend span{display:inline-flex;gap:5px;align-items:center}
+</style></head><body>
+<svg width="0" height="0" style="position:absolute">
+ <symbol id="open" viewBox="0 0 24 24"><circle cx="12" cy="12" r="6.5" fill="none" stroke="currentColor" stroke-width="1.8"/></symbol>
+ <symbol id="run" viewBox="0 0 24 24"><circle cx="12" cy="12" r="6.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 5.5a6.5 6.5 0 0 1 0 13z" fill="currentColor"/></symbol>
+ <symbol id="done" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7.5" fill="currentColor"/><path d="M8.5 12.2l2.3 2.3 4.7-4.8" fill="none" stroke="var(--panel)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+ <symbol id="disp" viewBox="0 0 24 24"><path d="M12 4l8.5 15h-17z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M12 10v4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="12" cy="16.6" r="1" fill="currentColor"/></symbol>
+ <symbol id="hid" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M7 17L17 7" stroke="currentColor" stroke-width="1.8"/></symbol>
+ <symbol id="side" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="3" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M9.5 4.5v15" stroke="currentColor" stroke-width="1.6"/></symbol>
+ <symbol id="next" viewBox="0 0 24 24"><path d="M6 12h11M13 7l5 5-5 5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+ <symbol id="filter" viewBox="0 0 24 24"><path d="M4 6h16M7 12h10M10 18h4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+</svg>
+
+<header><h1>Image sidebar (US1) – mockup</h1>
+<span class="seg" id="m"><button class="on" data-m="l">Light</button><button data-m="d">Dark</button></span></header>
+
+<div class="legend">
+ <span><svg class="s" style="color:var(--fg2)"><use href="#open"/></svg>open</span>
+ <span><svg class="s" style="color:var(--acc)"><use href="#run"/></svg>started</span>
+ <span><svg class="s" style="color:var(--ok)"><use href="#done"/></svg>finished</span>
+ <span><svg class="s" style="color:var(--warn)"><use href="#disp"/></svg>disputed (later, several reviewers)</span>
+ <span><svg class="s" style="color:var(--muted)"><use href="#hid"/></svg>hidden (image quality: unusable)</span>
+ <span>Shape carries the meaning, colour only supports it.</span>
+</div>
+
+<main>
+ <!-- A: expanded -->
+ <div class="state">
+  <div class="win">
+   <div class="side">
+    <div class="top">
+     <div class="row1"><span class="title">Images</span>
+      <button class="ib" title="Hide Sidebar (⌃⌘S)"><svg class="s"><use href="#side"/></svg></button></div>
+     <div class="pop"><svg class="s" style="color:var(--fg2)"><use href="#filter"/></svg><b style="font-weight:500;margin-right:auto;margin-left:6px">All images</b><span>▾</span></div>
+     <div class="next"><svg class="s" style="color:var(--acc)"><use href="#next"/></svg>Next Open Image<kbd>N</kbd></div>
+    </div>
+    <div class="list">
+     <div class="grp"><span class="chev">▾</span>P2ME02R2<span class="cnt">3/6</span></div>
+     <div class="bar"><i style="width:50%"></i></div>
+     <div class="item"><svg class="s" style="color:var(--ok)"><use href="#done"/></svg><span class="n">013</span><span class="d">12.11.</span><span class="r">97 nuclei</span></div>
+     <div class="item"><svg class="s" style="color:var(--ok)"><use href="#done"/></svg><span class="n">014</span><span class="d">12.11.</span><span class="r">13</span></div>
+     <div class="item cur"><svg class="s" style="color:var(--acc)"><use href="#run"/></svg><span class="n">015</span><span class="d">12.11.</span><span class="r">5 of 12</span></div>
+     <div class="item"><svg class="s" style="color:var(--fg2)"><use href="#open"/></svg><span class="n">016</span><span class="d">12.11.</span></div>
+     <div class="item hid"><svg class="s" style="color:var(--muted)"><use href="#hid"/></svg><span class="n">017</span><span class="tag">unusable</span></div>
+     <div class="item"><svg class="s" style="color:var(--ok)"><use href="#done"/></svg><span class="n">018</span><span class="d">12.11.</span><span class="r">2</span></div>
+     <div class="item"><svg class="s" style="color:var(--fg2)"><use href="#open"/></svg><span class="n">019</span><span class="d">12.11.</span></div>
+     <div class="grp"><span class="chev">▸</span>P2ME03R1<span class="cnt">0/9</span></div>
+     <div class="bar"><i style="width:0%"></i></div>
+     <div class="grp"><span class="chev">▸</span>P1KO01R2<span class="cnt done">5/5 ✓</span></div>
+     <div class="bar done"><i style="width:100%"></i></div>
+    </div>
+   </div>
+   <div class="img"><div class="h"></div><div class="p"></div></div>
+  </div>
+  <p><b>A Expanded.</b> Grouped by subject (file-name role), progress per subject counts only usable images. Rows show the image number and date; the full file name is the tooltip. Current image tinted with an accent edge.</p>
+ </div>
+
+ <!-- B: filter open -->
+ <div class="state">
+  <div class="win">
+   <div class="side">
+    <div class="top">
+     <div class="row1"><span class="title">Images</span>
+      <button class="ib"><svg class="s"><use href="#side"/></svg></button></div>
+     <div class="pop" style="border-color:var(--acc)"><svg class="s" style="color:var(--acc)"><use href="#filter"/></svg><b style="font-weight:500;margin-right:auto;margin-left:6px">Open only</b><span>▾</span></div>
+     <div class="next"><svg class="s" style="color:var(--acc)"><use href="#next"/></svg>Next Open Image<kbd>N</kbd></div>
+    </div>
+    <div class="list">
+     <div class="grp"><span class="chev">▾</span>P2ME02R2<span class="cnt">3 open</span></div>
+     <div class="item cur"><svg class="s" style="color:var(--acc)"><use href="#run"/></svg><span class="n">015</span><span class="d">12.11.</span><span class="r">5 of 12</span></div>
+     <div class="item"><svg class="s" style="color:var(--fg2)"><use href="#open"/></svg><span class="n">016</span><span class="d">12.11.</span></div>
+     <div class="item"><svg class="s" style="color:var(--fg2)"><use href="#open"/></svg><span class="n">019</span><span class="d">12.11.</span></div>
+     <div class="grp"><span class="chev">▾</span>P2ME03R1<span class="cnt">9 open</span></div>
+     <div class="item"><svg class="s" style="color:var(--fg2)"><use href="#open"/></svg><span class="n">001</span><span class="d">14.11.</span></div>
+     <div class="item"><svg class="s" style="color:var(--fg2)"><use href="#open"/></svg><span class="n">002</span><span class="d">14.11.</span></div>
+     <div class="item"><svg class="s" style="color:var(--fg2)"><use href="#open"/></svg><span class="n">003</span><span class="d">14.11.</span></div>
+     <div class="empty">P1KO01R2 is finished and not shown. <a style="color:var(--acc)">Show all images</a></div>
+    </div>
+   </div>
+   <div class="img"><div class="h"></div><div class="p"></div></div>
+  </div>
+  <p><b>B Filter „Open only“.</b> Menu offers All images, Open only, Disputed (later), Hidden. An active filter is marked in accent so it is never forgotten; finished subjects leave a one-line note.</p>
+ </div>
+
+ <!-- C: collapsed -->
+ <div class="state">
+  <div class="win">
+   <div class="strip">
+    <button class="ib" title="Show Sidebar (⌃⌘S)"><svg class="s" style="color:var(--fg2)"><use href="#side"/></svg></button>
+    <button class="ib" title="Next Open Image (N)"><svg class="s" style="color:var(--acc)"><use href="#next"/></svg></button>
+    <svg width="22" height="22" viewBox="0 0 22 22"><circle cx="11" cy="11" r="8" fill="none" stroke="var(--side2)" stroke-width="3"/><circle cx="11" cy="11" r="8" fill="none" stroke="var(--acc)" stroke-width="3" stroke-dasharray="25.1 50.3" transform="rotate(-90 11 11)"/></svg>
+    <div class="vert">P2ME02R2 <span>3/6</span></div>
+   </div>
+   <div class="img" style="width:330px"><div class="h"></div><div class="p"></div></div>
+  </div>
+  <p><b>C Collapsed.</b> The sidebar button (or View › Hide Sidebar, ⌃⌘S) folds it to a 40 px strip: show again, next open image, ring and label for the current subject. The state is remembered per computer.</p>
+ </div>
+
+ <!-- D: end of subject -->
+ <div class="state">
+  <div class="win">
+   <div class="side">
+    <div class="top">
+     <div class="row1"><span class="title">Images</span><button class="ib"><svg class="s"><use href="#side"/></svg></button></div>
+     <div class="pop"><svg class="s" style="color:var(--fg2)"><use href="#filter"/></svg><b style="font-weight:500;margin-right:auto;margin-left:6px">All images</b><span>▾</span></div>
+     <div class="next"><svg class="s" style="color:var(--acc)"><use href="#next"/></svg>Next Open Image<kbd>N</kbd></div>
+    </div>
+    <div class="list">
+     <div class="grp"><span class="chev">▸</span>P2ME02R2<span class="cnt done">6/6 ✓</span></div>
+     <div class="bar done"><i style="width:100%"></i></div>
+     <div class="grp"><span class="chev">▾</span>P2ME03R1<span class="cnt">0/9</span></div>
+     <div class="bar"><i style="width:0%"></i></div>
+     <div class="item cur"><svg class="s" style="color:var(--fg2)"><use href="#open"/></svg><span class="n">001</span><span class="d">14.11.</span></div>
+     <div class="item"><svg class="s" style="color:var(--fg2)"><use href="#open"/></svg><span class="n">002</span><span class="d">14.11.</span></div>
+     <div class="item"><svg class="s" style="color:var(--fg2)"><use href="#open"/></svg><span class="n">003</span><span class="d">14.11.</span></div>
+    </div>
+   </div>
+   <div class="img wide"><div class="h"><b>…P2ME03R1-20x_001.tif</b></div>
+    <div class="toast"><svg class="s" style="color:var(--ok)"><use href="#done"/></svg>P2ME02R2 finished. Continuing with P2ME03R1.<a>Back</a></div>
+    <div class="p"></div></div>
+  </div>
+  <p><b>D End of a subject.</b> After the last open nucleus the app moves on by itself, folds the finished subject and opens the next. A note above the image says so for a few seconds, with Back.</p>
+ </div>
+</main>
+
+<div class="note"><ul>
+ <li>Two levels at most (subject, image), as the macOS guidelines ask for sidebars. A second grouping role shows as a combined header, e.g. „P2ME02R2, day 1“, not as a third level.</li>
+ <li>Next Open Image sits at the top, not at the bottom edge, where a window can hide it. It is also in the Go menu with N; Show/Hide Sidebar is in the View menu with ⌃⌘S.</li>
+ <li>Open/closed state of each subject is remembered. Hidden images stay in the list, greyed and struck through, and are skipped by N.</li>
+ <li>Settings (local, per computer): group by none, one or two roles; filter; sidebar on/off.</li>
+</ul></div>
+<script>document.querySelectorAll('#m button').forEach(b=>b.onclick=()=>{document.querySelectorAll('#m button').forEach(x=>x.classList.toggle('on',x===b));document.body.classList.toggle('dark',b.dataset.m==='d')})</script>
+</body></html>

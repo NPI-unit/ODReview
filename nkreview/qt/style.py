@@ -156,6 +156,18 @@ QPushButton#filterButton {{
     border: 1px solid {T['border']}; border-radius: 8px; padding: 0 8px; min-height: 32px;
     background: {T['panel_bg']}; color: {T['fg']}; font-weight: normal; text-align: left;
 }}
+QPushButton#filterButton[active="true"] {{ border-color: {T['accent_primary']}; color: {T['accent_primary']}; }}
+QPushButton#nextOpen {{
+    border: 1px solid {T['border']}; border-radius: 8px; padding: 0 8px; min-height: 30px;
+    background: {T['panel_bg']}; color: {T['fg']}; font-weight: 600; text-align: left;
+}}
+QPushButton#nextOpen:hover {{ background: {T['hover']}; }}
+QToolButton#sideHide {{ border: none; border-radius: 6px; padding: 4px; min-width: 20px; min-height: 20px; }}
+QToolButton#sideHide:hover {{ background: {T['sidebar_alt_bg']}; }}
+QToolBar#sideStrip {{ background: {T['sidebar_bg']}; border: none; border-right: 1px solid {T['border']}; spacing: 8px; padding: 6px 2px; }}
+QFrame#toast {{ background: {T['accent_soft']}; border-radius: 8px; margin-bottom: 8px; }}
+QLabel#toastText {{ color: {T['fg']}; }}
+QPushButton#toastBack {{ border: none; background: transparent; color: {T['accent_primary']}; font-weight: 600; padding: 2px 8px; }}
 QComboBox QAbstractItemView {{
     background: {T['panel_bg']}; color: {T['fg']}; border: 1px solid {T['border']};
     selection-background-color: {T['accent_primary']}; selection-color: {T['fg_on_accent']};
