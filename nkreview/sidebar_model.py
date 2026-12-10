@@ -35,3 +35,15 @@ def progress(ids, status: dict) -> tuple[int, int]:
     """(finished, usable) of a group: hidden images do not count."""
     usable = [i for i in ids if status.get(i) != HIDDEN]
     return sum(status.get(i) == FINISHED for i in usable), len(usable)
+
+
+def local_view(stored: dict | None, level_order: list, hidden: list, filter_default: str) -> dict:
+    """This Mac's sidebar for one study (data-model LocalSettings.sidebar). Seeded once from the
+    study's old order and hidden levels; after that the Mac's own choice."""
+    s = dict(stored or {})
+    if "group_by" in s:
+        group = [lv for lv in s["group_by"] if lv in level_order][:2]
+    else:
+        group = [lv for lv in level_order if lv not in hidden][:2]
+    return {"group_by": group, "filter": s.get("filter", filter_default),
+            "visible": bool(s.get("visible", True)), "collapsed": bool(s.get("collapsed", False))}

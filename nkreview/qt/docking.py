@@ -1,200 +1,72 @@
-"""The main window's four panels (spec 002): Image, Workflow, Images, Inspector.
-
-Uses the Qt Advanced Docking System (PySide6-QtAds) when it is installed: every panel can be
-dragged out into its own window (only if the user allows it, app.json 'allow_float') and dropped back as a tab. Without it, Images and Inspector are
-QDockWidgets and Image/Workflow sit as fixed tabs in the middle (same panels, less freedom).
-The arrangement is one for the whole app (saved as text in app.json by the caller).
+"""The main window's panels (decided 2026-12-10): Images | Image | Inspector side by side in one
+splitter, no tabs, nothing pulled out into its own window. Images and Inspector can be hidden
+(toolbar buttons, View menu). The arrangement is one for the whole app, saved as text in app.json.
 """
 
 from __future__ import annotations
 
+import json
+
 from PySide6.QtCore import QByteArray, Qt
-from PySide6.QtGui import QGuiApplication
-from PySide6.QtWidgets import QDockWidget, QMainWindow, QTabWidget, QWidget
+from PySide6.QtGui import QAction
+from PySide6.QtWidgets import QMainWindow, QSplitter, QWidget
 
-try:
-    import PySide6QtAds as ads
-except Exception:  # noqa: BLE001 – missing or built for another PySide6: fall back
-    ads = None
-
-LAYOUT_VERSION = 1            # bump when the panel set changes; older saved layouts are then ignored
+LAYOUT_VERSION = 2            # 1 was the ADS docking layout; it is ignored
 CENTER, LEFT, RIGHT = "center", "left", "right"
+_ORDER = (LEFT, CENTER, RIGHT)
 
 
-class Docks:
-    """Adds the panels and keeps their arrangement. `backend` is "ads" or "qt"."""
-
-    def __init__(self, win: QMainWindow, use_ads: bool = True):
+class Panels:
+    def __init__(self, win: QMainWindow):
         self.win = win
-        self.backend = "ads" if (use_ads and ads is not None) else "qt"
-        self.panels: dict[str, QWidget] = {}            # key -> dock widget
+        self.split = QSplitter(Qt.Horizontal, objectName="panes")
+        self.split.setChildrenCollapsible(False); self.split.setHandleWidth(1)
+        win.setCentralWidget(self.split)
+        self.panels: dict[str, QWidget] = {}
         self.where: dict[str, str] = {}
-        self._default = b""
-        if self.backend == "ads":
-            D = ads.CDockManager
-            for flag in (D.OpaqueSplitterResize, D.AlwaysShowTabs, D.DockAreaHasUndockButton,
-                         D.DoubleClickUndocksWidget, D.FloatingContainerHasWidgetTitle, D.DisableStylesheet,
-                         D.DockAreaHideDisabledButtons):
-                D.setConfigFlag(flag, True)
-            for flag in (D.DockAreaHasTabsMenuButton, D.ActiveTabHasCloseButton, D.DockAreaHasCloseButton,
-                         D.FocusHighlighting):
-                D.setConfigFlag(flag, False)
-            self.dm = D(win)                       # becomes the window's central widget
-            self.dm.setStyleSheet("")
-            self._areas: dict[str, object] = {}
-        else:
-            self.tabs = QTabWidget(documentMode=True, objectName="centerTabs")
-            win.setCentralWidget(self.tabs)
-            win.setDockOptions(QMainWindow.AnimatedDocks | QMainWindow.AllowTabbedDocks)
+        self._actions: dict[str, QAction] = {}
+        self._default = QByteArray()
 
-    # ── building ────────────────────────────────────────────
     def add(self, key: str, title: str, widget: QWidget, where: str) -> None:
-        self.where[key] = where
-        if self.backend == "ads":
-            dw = ads.CDockWidget(title)
-            dw.setObjectName(key)                 # the saved layout finds panels by this name
-            dw.setWidget(widget, ads.CDockWidget.ForceNoScrollArea)    # panels scroll inside themselves
-            dw.setFeature(ads.CDockWidget.DockWidgetClosable, True)
-            # Closing a panel's own window puts the panel back where it belongs, it never vanishes.
-            # (Tab and area close buttons are off, so only that window's close button asks this;
-            # hiding from the View menu goes through toggleView and still hides.)
-            dw.setFeature(ads.CDockWidget.CustomCloseHandling, True)
-            dw.closeRequested.connect(lambda k=key: self._dock_home(k))
-            area = self._areas.get(where)
-            if area is not None:
-                self.dm.addDockWidgetTabToArea(dw, area)
-            else:
-                side = {CENTER: ads.CenterDockWidgetArea, LEFT: ads.LeftDockWidgetArea,
-                        RIGHT: ads.RightDockWidgetArea}[where]
-                self._areas[where] = self.dm.addDockWidget(side, dw)
-            self.panels[key] = dw
-        elif where == CENTER:
-            widget.setObjectName(key)
-            self.tabs.addTab(widget, title)
-            self.panels[key] = widget
-        else:
-            dw = QDockWidget(title, self.win)
-            dw.setObjectName(key)
-            dw.setWidget(widget)
-            # No close button: a floating dock comes back by double-clicking its title.
-            dw.setFeatures(QDockWidget.DockWidgetMovable | QDockWidget.DockWidgetFloatable)
-            self.win.addDockWidget(Qt.LeftDockWidgetArea if where == LEFT else Qt.RightDockWidgetArea, dw)
-            self.panels[key] = dw
+        self.panels[key], self.where[key] = widget, where
+        if where != CENTER:
+            a = QAction(title, self.win, checkable=True, checked=True)
+            a.toggled.connect(widget.setVisible)
+            self._actions[key] = a
 
     def finish(self, sizes: dict[str, int]) -> None:
-        """After the last add(): side widths in px, then remember this as the default arrangement."""
-        if self.backend == "ads":
-            spl = self._areas[CENTER].parentSplitter()
-            order = [LEFT, CENTER, RIGHT]
-            total = sum(sizes.values()) or 1
-            spl.setSizes([sizes.get(k, total) for k in order])
-            self._areas[CENTER].setCurrentDockWidget(self.panels[self._first(CENTER)])
-        else:
-            docks = [self.panels[k] for k in self.panels if self.where[k] != CENTER]
-            self.win.resizeDocks(docks, [sizes.get(self.where[k], 300) for k in self.panels if self.where[k] != CENTER],
-                                 Qt.Horizontal)
-        self._default = self._state()
+        keys = sorted(self.panels, key=lambda k: _ORDER.index(self.where[k]))
+        for i, k in enumerate(keys):
+            self.split.insertWidget(i, self.panels[k])
+            self.split.setStretchFactor(i, 1 if self.where[k] == CENTER else 0)
+        self.split.setSizes([sizes.get(self.where[k], 300) for k in keys])
+        self._default = self.split.saveState()
 
-    def set_floating(self, allowed: bool) -> None:
-        """Whether a panel may leave the main window as its own window. Off: panels still move and
-        tab inside the window; any panel already outside comes back."""
-        for key, p in self.panels.items():
-            if self.backend == "ads":
-                p.setFeature(ads.CDockWidget.DockWidgetFloatable, allowed)
-                if not allowed and p.isFloating():
-                    self._dock_home(key)
-            elif isinstance(p, QDockWidget):
-                p.setFeatures(QDockWidget.DockWidgetMovable | (QDockWidget.DockWidgetFloatable if allowed
-                                                                else QDockWidget.NoDockWidgetFeatures))
-                if not allowed and p.isFloating():
-                    p.setFloating(False)
-
-    def _first(self, where: str) -> str:
-        return next(k for k, w in self.where.items() if w == where)
-
-    # ── use ─────────────────────────────────────────────────
-    def toggle_action(self, key: str):
-        """A checkable action that shows or hides the panel (View menu)."""
-        p = self.panels[key]
-        if self.backend == "ads" or isinstance(p, QDockWidget):
-            return p.toggleViewAction()
-        return None
+    def toggle_action(self, key: str) -> QAction | None:
+        return self._actions.get(key)
 
     def raise_(self, key: str) -> None:
-        p = self.panels[key]
-        if self.backend == "ads":
-            p.toggleView(True)
-            p.setAsCurrentTab()
-            p.raise_()
-        elif isinstance(p, QDockWidget):
-            p.show(); p.raise_()
-        else:
-            self.tabs.setCurrentWidget(p)
-
-    def is_shown(self, key: str) -> bool:
-        p = self.panels[key]
-        if self.backend == "ads":
-            return not p.isClosed() and p.isCurrentTab()
-        return p.isVisible()
-
-    # ── arrangement ─────────────────────────────────────────
-    def _state(self) -> bytes:
-        if self.backend == "ads":
-            return bytes(self.dm.saveState(LAYOUT_VERSION))
-        return bytes(self.win.saveState(LAYOUT_VERSION))
+        a = self._actions.get(key)
+        if a is not None and not a.isChecked():
+            a.trigger()
 
     def save(self) -> str:
-        """The arrangement as text, with the backend in front (a QtAds layout means nothing to Qt)."""
-        return f"{self.backend}:{QByteArray(self._state()).toBase64().data().decode()}"
+        return json.dumps({"v": LAYOUT_VERSION, "split": bytes(self.split.saveState().toBase64()).decode(),
+                           "hidden": [k for k, a in self._actions.items() if not a.isChecked()]})
 
     def restore(self, text: str | None) -> bool:
-        if not text or not text.startswith(self.backend + ":"):
+        try:
+            d = json.loads(text or "")
+        except ValueError:
             return False
-        data = QByteArray.fromBase64(text.split(":", 1)[1].encode())
-        ok = bool(self.dm.restoreState(data, LAYOUT_VERSION) if self.backend == "ads"
-                  else self.win.restoreState(data, LAYOUT_VERSION))
-        if ok:
-            self._pull_back_lost()
-        return ok
+        if not isinstance(d, dict) or d.get("v") != LAYOUT_VERSION:
+            return False
+        self.split.restoreState(QByteArray.fromBase64(d.get("split", "").encode()))
+        for k, a in self._actions.items():
+            a.setChecked(k not in d.get("hidden", []))
+        return True
 
     def reset(self) -> None:
-        data = QByteArray(self._default)
-        if self.backend == "ads":
-            for key, p in self.panels.items():     # a closed panel is not in the default state's view
-                p.toggleView(True)
-            self.dm.restoreState(data, LAYOUT_VERSION)
-        else:
-            self.win.restoreState(data, LAYOUT_VERSION)
-            for p in self.panels.values():
-                if isinstance(p, QDockWidget):
-                    p.setFloating(False); p.show()
-
-    def _pull_back_lost(self) -> None:
-        """A panel that floated on a screen that is gone comes back into the main window."""
-        screens = [s.availableGeometry() for s in QGuiApplication.screens()]
-        for key, p in self.panels.items():
-            if self.backend == "ads":
-                if not p.isFloating():
-                    continue
-                win = p.floatingDockContainer()
-                geo = win.frameGeometry() if win is not None else None
-            elif isinstance(p, QDockWidget) and p.isFloating():
-                geo = p.frameGeometry()
-            else:
-                continue
-            if geo is not None and not any(s.intersects(geo) for s in screens):
-                self._dock_home(key)
-
-    def _dock_home(self, key: str) -> None:
-        p, where = self.panels[key], self.where[key]
-        if self.backend == "qt":
-            p.setFloating(False)
-            return
-        home = next((self.panels[k].dockAreaWidget() for k, w in self.where.items()
-                     if w == where and k != key and not self.panels[k].isFloating()), None)
-        if home is not None:
-            self.dm.addDockWidgetTabToArea(p, home)
-        else:
-            side = {CENTER: ads.CenterDockWidgetArea, LEFT: ads.LeftDockWidgetArea,
-                    RIGHT: ads.RightDockWidgetArea}[where]
-            self.dm.addDockWidget(side, p)
+        self.split.restoreState(self._default)
+        for a in self._actions.values():
+            a.setChecked(True)

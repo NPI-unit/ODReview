@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ODReview – Station Segmentierung (Mockup v2)</title>
+<style>
+:root{--bg:#FAFBFC;--panel:#FFFFFF;--canvas:#FAFBFC;--alt:#E8ECF2;--fg:#1A2233;--fg2:#5A6577;--muted:#616B7C;--line:#E3E7EE;--acc:#2161D9;--accs:#E6EEFB;--onacc:#FFFFFF;--ok:#1B7A4D;--warn:#975E0C;--err:#B83A3A;
+  --m1:#2161D9;--m2:#975E0C;--m3:#7A4FC4;--m4:#1B7A4D;--m5:#B83A3A;--img:#E9E6EE;--dark:#6B5A86;--pale:#C9BFD6}
+.dark{--bg:#1B2330;--panel:#1F2837;--canvas:#11161F;--alt:#2A3447;--fg:#E8ECF2;--fg2:#98A2B3;--muted:#969DAA;--line:#364152;--acc:#5B9CFF;--accs:#253552;--onacc:#1B2330;--ok:#4CC596;--warn:#F5A742;--err:#F26B6B;
+  --m1:#5B9CFF;--m2:#F5A742;--m3:#B08CFF;--m4:#4CC596;--m5:#F26B6B}
+*{box-sizing:border-box}
+body{margin:0;font:13px/1.4 -apple-system,BlinkMacSystemFont,"SF Pro Text","Helvetica Neue",sans-serif;background:var(--bg);color:var(--fg)}
+.top{display:flex;align-items:center;gap:10px;padding:12px 20px}.top h1{font-size:14px;margin:0 auto 0 0;font-weight:600}
+.top button{font:inherit;border:1px solid var(--line);background:var(--panel);color:var(--fg);border-radius:7px;padding:4px 12px;cursor:pointer}
+.top button.on{border-color:var(--acc);color:var(--acc);background:var(--accs)}
+.stage{position:relative;margin:0 20px 26px;height:760px;border:1px solid var(--line);border-radius:12px;overflow:hidden;background:var(--canvas)}
+.win{position:absolute;inset:0;background:var(--panel);display:flex;flex-direction:column}
+.hd{display:flex;align-items:center;gap:14px;padding:12px 16px;border-bottom:1px solid var(--line)}
+.hd svg{width:20px;height:20px;stroke:var(--acc);fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.hd b{font-size:15px}.hd a{color:var(--fg2);text-decoration:none}
+.x{margin-left:auto;width:28px;height:28px;border-radius:7px;display:grid;place-items:center;color:var(--fg2)}
+.body{position:relative;flex:1;display:grid;grid-template-columns:340px 1fr;min-height:0}
+.side{background:var(--bg);border-right:1px solid var(--line);overflow:auto;padding:16px 16px 20px}
+.lbl{font-size:13px;font-weight:600;margin:4px 0 8px}
+.lbl.next{margin-top:22px}
+/* models */
+.model{border:1px solid var(--line);border-radius:9px;background:var(--panel);margin-bottom:6px}
+.mrow{display:flex;align-items:center;gap:8px;padding:7px 8px}
+.grip{width:12px;height:18px;flex:none;cursor:grab;color:var(--muted)}
+.ck{width:16px;height:16px;border-radius:4px;border:1.5px solid var(--fg2);flex:none;display:grid;place-items:center}
+.ck.on{background:var(--acc);border-color:var(--acc)}
+.ck.on:after{content:"";width:8px;height:4px;border:2px solid var(--onacc);border-top:0;border-right:0;transform:rotate(-45deg) translate(1px,-1px)}
+.rank{color:var(--muted);width:12px;text-align:right}
+.mname{flex:1;display:flex;align-items:center;gap:7px}
+.sw{width:18px;height:0;border-top:2.5px solid var(--c)}
+.model.off .mname,.model.off .rank{color:var(--muted)}
+.found{font-size:12px;color:var(--fg2);font-variant-numeric:tabular-nums}
+.chev{width:20px;height:20px;border-radius:5px;display:grid;place-items:center;color:var(--fg2);cursor:pointer;transition:transform .12s}
+.model.open .chev{transform:rotate(90deg)}
+.mset{display:none;border-top:1px solid var(--line);padding:10px 12px 12px 48px}
+.model.open .mset{display:block}
+.f{display:flex;align-items:center;gap:8px;margin:6px 0}
+.f span.k{width:118px;color:var(--fg2);flex:none}
+.in{border:1px solid var(--line);border-radius:6px;padding:3px 8px;background:var(--panel);color:var(--fg);width:76px;text-align:right;font-variant-numeric:tabular-nums}
+.in.empty{color:var(--muted);text-align:left}
+.seg{display:inline-flex;background:var(--alt);border-radius:8px;padding:2px}
+.seg span{padding:3px 10px;border-radius:6px;color:var(--fg2);cursor:pointer;white-space:nowrap}
+.seg span.on{background:var(--panel);color:var(--fg);box-shadow:0 1px 2px #0002}
+.hint{font-size:12px;color:var(--muted);margin:4px 0 0}
+.adv{display:flex;align-items:center;gap:6px;margin-top:14px;font-weight:600;cursor:pointer}
+.adv i{font-style:normal;color:var(--fg2);font-size:10px}
+/* preview */
+.main{display:flex;flex-direction:column;min-width:0}
+.bar{display:flex;align-items:center;gap:10px;padding:12px 16px}
+.dd{border:1px solid var(--line);border-radius:6px;padding:4px 8px;background:var(--panel);display:flex;gap:16px}
+.dd:after{content:"▾";color:var(--fg2);font-size:10px}
+.run{margin-left:auto;display:flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:7px;padding:5px 12px;background:var(--panel)}
+.run svg{width:12px;height:12px;fill:var(--fg)}
+.pic{flex:1;margin:0 16px;border-radius:8px;overflow:hidden;position:relative;background:var(--img);min-height:0}
+.pic svg{width:100%;height:100%;display:block}
+.tip{position:absolute;left:57%;top:14%;background:var(--fg);color:var(--panel);font-size:12px;padding:5px 9px;border-radius:6px;box-shadow:0 6px 16px #0003;white-space:nowrap}
+.rounds{margin:12px 16px 14px;border:1px solid var(--line);border-radius:10px;padding:4px 14px}
+.rd{display:grid;grid-template-columns:22px 70px 1fr auto;align-items:center;gap:10px;padding:8px 0}
+.rd+.rd{border-top:1px solid var(--line)}
+.rd .ln{height:0;border-top:2.5px solid var(--fg)}
+.rd .ln.dash{border-top-style:dashed}
+.rd b{font-weight:600}
+.rd .n{font-size:15px;font-weight:600;font-variant-numeric:tabular-nums;text-align:right;min-width:40px}
+.rd .sub{font-size:12px;color:var(--muted);margin-left:6px;font-weight:400}
+.rd .in{width:44px;margin:0 4px;text-align:center}
+.link{font-size:12px;color:var(--muted);padding:0 16px 6px}
+.link a{color:var(--acc);text-decoration:none}
+.ft{display:flex;align-items:center;gap:8px;padding:12px 16px;border-top:1px solid var(--line)}
+.ft .info{margin-right:auto;color:var(--fg2)}
+.ft span.b{padding:6px 14px;border-radius:7px;border:1px solid var(--line)}
+.ft .pri{background:var(--acc);color:var(--onacc);border-color:var(--acc);font-weight:600}
+.addm{display:flex;align-items:center;gap:8px;border:1px dashed var(--line);border-radius:9px;padding:7px 10px;color:var(--fg2);cursor:pointer}
+.addm span{font-size:16px;width:16px;text-align:center}
+.addm:hover{border-color:var(--acc);color:var(--acc)}
+.cat{position:absolute;left:300px;top:236px;width:420px;z-index:5;border:1px solid var(--line);border-radius:10px;background:var(--panel);box-shadow:0 16px 40px #0004;padding:6px}
+.cat[hidden]{display:none}
+.catsec{font-size:12px;font-weight:600;color:var(--fg2);padding:6px 8px 4px}
+.ci{display:flex;align-items:center;gap:10px;padding:7px 8px;border-radius:7px}
+.ci:hover{background:var(--alt)}
+.ci>div{flex:1;min-width:0}.ci small{display:block;color:var(--muted);font-size:11.5px}
+.ci .sw{width:18px;height:0;border-top:2.5px solid var(--c);flex:none}
+.ci .sw.dashed{border-top:2.5px dashed var(--muted)}
+.tag{font-size:12px;color:var(--muted);white-space:nowrap}
+.tag.add{color:var(--acc);border:1px solid var(--line);border-radius:6px;padding:2px 8px}
+.ci.dim b{color:var(--fg2)}
+.note{max-width:980px;margin:0 20px 30px;color:var(--fg2)}
+.note li{margin:4px 0}
+.one .multi{display:none}.multi-only{}
+body:not(.one) .single{display:none}
+</style></head>
+<body>
+<div class="top"><h1>Segmentierung, Detailansicht (Mockup v2)</h1>
+  <button id="bc" onclick="cat.hidden=!cat.hidden;bc.classList.toggle('on',!cat.hidden)">Katalog zeigen</button>
+  <button id="b2" class="on" onclick="setOne(false)">Zwei Modelle</button>
+  <button id="b1" onclick="setOne(true)">Nur ft</button>
+  <button onclick="document.body.classList.toggle('dark')">Hell / Dunkel</button></div>
+
+<div class="stage"><div class="win">
+  <div class="hd">
+    <svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="5.5"/><path d="M14.2 14.2 20 20"/></svg><b>Segmentierung</b>
+    <span class="x">✕</span>
+  </div>
+  <div class="body">
+    <aside class="side">
+      <div class="lbl">Modelle, nach Rang</div>
+      <div class="model open">
+        <div class="mrow"><svg class="grip" viewBox="0 0 12 18" fill="currentColor"><circle cx="3" cy="4" r="1.3"/><circle cx="9" cy="4" r="1.3"/><circle cx="3" cy="9" r="1.3"/><circle cx="9" cy="9" r="1.3"/><circle cx="3" cy="14" r="1.3"/><circle cx="9" cy="14" r="1.3"/></svg>
+          <span class="ck on"></span><span class="rank">1</span><span class="mname" style="--c:var(--m1)"><span class="sw"></span>ft</span><span class="found">117</span><span class="chev">›</span></div>
+        <div class="mset"><div class="f"><span class="k">Version</span>nachtrainiert am 9.12.2026, Cellpose 3</div><p class="hint" style="margin:0">ft liest das Bild selbst, sonst gibt es nichts einzustellen.</p></div>
+      </div>
+      <div class="model multi" id="mi">
+        <div class="mrow"><svg class="grip" viewBox="0 0 12 18" fill="currentColor"><circle cx="3" cy="4" r="1.3"/><circle cx="9" cy="4" r="1.3"/><circle cx="3" cy="9" r="1.3"/><circle cx="9" cy="9" r="1.3"/><circle cx="3" cy="14" r="1.3"/><circle cx="9" cy="14" r="1.3"/></svg>
+          <span class="ck on"></span><span class="rank">2</span><span class="mname" style="--c:var(--m2)"><span class="sw"></span>InstanSeg</span><span class="found">64</span><span class="chev">›</span></div>
+      </div>
+      <div class="addm" onclick="cat.hidden=!cat.hidden;bc.classList.toggle('on',!cat.hidden)"><span>+</span>Modell hinzufügen</div>
+      <div class="cat" id="cat" hidden>
+        <div class="catsec">In dieser Installation</div>
+        <div class="ci"><span class="sw" style="--c:var(--m2)"></span><div><b>InstanSeg</b><small>Kerne, Hellfeld, liest das Bild selbst</small></div><span class="tag">schon drin</span></div>
+        <div class="ci"><span class="sw" style="--c:var(--m3)"></span><div><b>Cellpose cyto3</b><small>Zellen, Cellpose 3, Eingabe DAB oder RGB</small></div><span class="tag add">Hinzufügen</span></div>
+        <div class="ci"><span class="sw" style="--c:var(--m4)"></span><div><b>Cellpose nuclei</b><small>Kerne, Cellpose 3</small></div><span class="tag add">Hinzufügen</span></div>
+        <div class="ci"><span class="sw" style="--c:var(--m5)"></span><div><b>Cellpose-SAM</b><small>Zellen und Kerne, Cellpose 4, ohne Durchmesser</small></div><span class="tag add">Hinzufügen</span></div>
+        <div class="catsec">Laden</div>
+        <div class="ci"><span class="sw dashed"></span><div><b>Eigenes Modell …</b><small>Eine Cellpose- oder InstanSeg-Datei, zum Beispiel ein nachtrainiertes Modell</small></div><span class="tag add">Datei wählen</span></div>
+        <div class="ci dim"><span class="sw dashed"></span><div><b>Cellpose cpsam v2</b><small>Herunterladen, 1,1 GB</small></div><span class="tag add">Laden</span></div>
+      </div>
+      <p class="hint">Ziehen ändert den Rang, der Haken schaltet ein Modell aus, ohne es zu entfernen. Entfernen über das Menü der Zeile. Überlappen sich zwei Funde, gilt die Kontur des ranghöheren Modells.</p>
+
+      <div class="lbl next">Für alle Modelle</div>
+      <div class="f"><span class="k">Kerngröße 20×</span>Ø <span class="in empty">aus</span> – <span class="in">25</span> µm</div>
+      <p class="hint">Leer lassen heißt: keine Grenze.</p>
+      <div class="f" style="margin-top:12px"><span class="k">Kontur</span></div>
+      <div class="seg"><span class="on">Modell</span><span>Modell + OD-Kante</span><span>OD-Schwelle</span></div>
+      <div class="adv"><i>▸</i>Erweitert <span class="hint" style="margin:0;font-weight:400">OD-Schwelle, Schmutz-Markierung, Pixelgröße</span></div>
+    </aside>
+
+    <section class="main">
+      <div class="bar">Vorschau <span class="dd">20x_013.tif</span>
+        <span class="seg multi"><span class="on">Zusammengeführt</span><span>ft</span><span>InstanSeg</span></span>
+        <span class="run"><svg viewBox="0 0 12 12"><path d="M2 1l9 5-9 5z"/></svg>Ausführen</span></div>
+      <div class="pic">
+        <svg viewBox="0 0 800 400" preserveAspectRatio="xMidYMid slice">
+          <g fill="var(--dark)" opacity=".55">
+            <ellipse cx="90" cy="80" rx="22" ry="15"/><ellipse cx="230" cy="150" rx="18" ry="24"/><ellipse cx="420" cy="90" rx="25" ry="17"/>
+            <ellipse cx="600" cy="210" rx="20" ry="16"/><ellipse cx="160" cy="300" rx="24" ry="18"/><ellipse cx="700" cy="90" rx="17" ry="22"/>
+          </g>
+          <g fill="var(--pale)" opacity=".7">
+            <ellipse cx="330" cy="260" rx="21" ry="17"/><ellipse cx="500" cy="320" rx="19" ry="23"/><ellipse cx="640" cy="330" rx="23" ry="16"/>
+            <ellipse cx="300" cy="60" rx="17" ry="14"/>
+          </g>
+          <g fill="none" stroke="var(--m1)" stroke-width="2.2">
+            <ellipse cx="90" cy="80" rx="24" ry="17"/><ellipse cx="230" cy="150" rx="20" ry="26"/><ellipse cx="420" cy="90" rx="27" ry="19"/>
+            <ellipse cx="600" cy="210" rx="22" ry="18"/><ellipse cx="160" cy="300" rx="26" ry="20"/><ellipse cx="700" cy="90" rx="19" ry="24"/>
+          </g>
+          <g fill="none" stroke="var(--m1)" stroke-width="2.2" stroke-dasharray="6 5" class="paleset">
+            <ellipse cx="330" cy="260" rx="23" ry="19"/><ellipse cx="500" cy="320" rx="21" ry="25"/><ellipse cx="640" cy="330" rx="25" ry="18"/>
+          </g>
+          <g fill="none" stroke="var(--m2)" stroke-width="2.2" stroke-dasharray="6 5" class="multi">
+            <ellipse cx="540" cy="140" rx="20" ry="15"/><ellipse cx="760" cy="250" rx="16" ry="20"/>
+          </g>
+        </svg>
+        <div class="tip multi">gefunden von ft, InstanSeg</div>
+        <div class="tip single" style="left:45%;top:58%">blass: 9 Grauwerte unter dem Hintergrund</div>
+      </div>
+      <div class="rounds">
+        <div class="rd multi"><span class="ln"></span><b>Runde 1</b><span>von mindestens <span class="in">2</span> Modellen gefunden</span><span class="n">58</span></div>
+        <div class="rd multi"><span class="ln dash"></span><b>Runde 2</b><span>nur von einem Modell<span class="sub">nur ft 59, nur InstanSeg 60</span></span><span class="n">119</span></div>
+        <div class="rd single"><span class="ln"></span><b>Runde 1</b><span>deutlich gefärbt</span><span class="n">61</span></div>
+        <div class="rd single"><span class="ln dash"></span><b>Runde 2</b><span>blass, weniger als <span class="in">15</span> Grauwerte dunkler als der Hintergrund</span><span class="n">56</span></div>
+      </div>
+      <div class="link">Wie viele Runden es gibt und ob blind gelabelt wird, stellst du im <a href="#">Review ›</a> ein.</div>
+    </section>
+  </div>
+  <div class="ft"><span class="info">Nach dem Speichern werden alle 62 Bilder neu erkannt, etwa 9 Minuten.</span>
+    <span class="b">Abbrechen</span><span class="b pri">Speichern</span></div>
+</div></div>
+
+<ul class="note">
+  <li>Oben umschalten: „Zwei Modelle“ (ft und InstanSeg an) oder „Nur ft“. Mit einem Modell trennt die Helligkeit die Runden, mit mehreren die Übereinstimmung.</li>
+  <li>Durchgezogen heißt Runde 1, gestrichelt Runde 2. Die Farbe sagt, welches Modell die Kontur geliefert hat. Maus über einem Kern zeigt, wer ihn gefunden hat.</li>
+  <li>In der Liste stehen nur Modelle, die zur Studie gehören. „Modell hinzufügen“ öffnet den Katalog: was installiert ist, eigene Dateien, und Modelle zum Herunterladen. Jede Zeile klappt auf und zeigt nur ihre eigenen Einstellungen.</li>
+  <li>Die Minutenangabe im Fuß ist geschätzt aus der letzten Segmentierung.</li>
+</ul>
+<script>
+function setOne(on){document.body.classList.toggle('one',on);b1.classList.toggle('on',on);b2.classList.toggle('on',!on)}
+document.querySelectorAll('.chev').forEach(c=>c.onclick=()=>c.closest('.model').classList.toggle('open'));
+</script>
+</body></html>

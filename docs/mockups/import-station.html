@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ODReview – Import station (mockup v1)</title>
+<style>
+:root{--bg:#FAFBFC;--panel:#FFFFFF;--canvas:#FAFBFC;--alt:#E8ECF2;--fg:#1A2233;--fg2:#5A6577;--muted:#616B7C;--line:#E3E7EE;--acc:#2161D9;--accs:#E6EEFB;--onacc:#FFFFFF;--ok:#1B7A4D;--warn:#975E0C;--err:#B83A3A;
+  --r1:#2161D9;--r2:#1B7A4D;--r3:#7A4FC4;--r4:#975E0C;--r5:#B83A3A}
+.dark{--bg:#1B2330;--panel:#1F2837;--canvas:#11161F;--alt:#2A3447;--fg:#E8ECF2;--fg2:#98A2B3;--muted:#969DAA;--line:#364152;--acc:#5B9CFF;--accs:#253552;--onacc:#1B2330;--ok:#4CC596;--warn:#F5A742;--err:#F26B6B;
+  --r1:#5B9CFF;--r2:#4CC596;--r3:#B08CFF;--r4:#F5A742;--r5:#F26B6B}
+*{box-sizing:border-box}
+body{margin:0;font:13px/1.4 -apple-system,BlinkMacSystemFont,"SF Pro Text","Helvetica Neue",sans-serif;background:var(--bg);color:var(--fg)}
+.top{display:flex;align-items:center;gap:10px;padding:12px 20px}.top h1{font-size:14px;margin:0 auto 0 0;font-weight:600}
+.top button{font:inherit;border:1px solid var(--line);background:var(--panel);color:var(--fg);border-radius:7px;padding:4px 12px;cursor:pointer}
+.stage{position:relative;margin:0 20px 26px;height:700px;border:1px solid var(--line);border-radius:12px;overflow:hidden;background:var(--canvas)}
+.stage:before{content:"";position:absolute;inset:0;background:#0a10204d}
+.ndv{position:absolute;inset:20px 24px;background:var(--panel);border-radius:14px;box-shadow:0 20px 60px #0004;display:flex;flex-direction:column;overflow:hidden}
+.hd{display:flex;align-items:center;gap:10px;padding:12px 16px;border-bottom:1px solid var(--line)}
+.hd svg{width:20px;height:20px;stroke:var(--acc);fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.hd b{font-size:15px}
+.x{margin-left:auto;width:28px;height:28px;border-radius:7px;display:grid;place-items:center;color:var(--fg2);font-size:16px}
+.body{flex:1;display:grid;grid-template-columns:250px 1fr;min-height:0;padding:0;max-width:none}
+.side{background:var(--bg);border-right:1px solid var(--line);display:flex;flex-direction:column;min-height:0;padding:0 8px}
+.tree{list-style:none;margin:0;padding:0;overflow:auto;flex:1}
+.tree ul{list-style:none;margin:0;padding:0}
+.dir{display:flex;align-items:center;gap:6px;padding:5px 6px;border-radius:6px;cursor:pointer}
+.dir:hover{background:var(--alt)}
+.dir svg{width:16px;height:16px;fill:var(--acc);opacity:.85;flex:none}
+.dir .dn{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dir .n{color:var(--muted);font-size:11px}
+.tw{width:10px;color:var(--fg2);font-size:9px;transform:rotate(-90deg);transition:transform .12s}
+.dir.open .tw{transform:none}
+.dir+.kids{display:none;max-height:176px;overflow:auto}
+.dir.open+.kids{display:block}
+.img{display:flex;gap:6px;padding:3px 6px 3px 38px;border-radius:6px;font-size:12px;color:var(--fg2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.img:hover{background:var(--alt)}
+.img.sel{background:var(--accs);color:var(--acc)}
+.img .ic{color:var(--muted)}
+.sidefoot{display:flex;align-items:center;gap:2px;padding:8px 2px;border-top:1px solid var(--line)}
+.pm{width:24px;height:22px;display:grid;place-items:center;border-radius:5px;color:var(--fg2);font-size:15px}
+.pm:hover{background:var(--alt)}
+.sum{margin-left:auto;font-size:11px;color:var(--muted)}
+.main{overflow:auto;padding:4px 24px 20px}
+.sidelbl{font-size:12px;font-weight:600;color:var(--fg2);margin:14px 6px 6px}
+.main{overflow:auto;padding:22px 32px 24px}
+.h{font-size:17px;font-weight:600;margin:0 0 4px}
+.lede{color:var(--fg2);margin:0 0 22px;max-width:60ch}
+.big{position:relative;display:flex;flex-wrap:wrap;align-items:flex-start;gap:2px;margin-bottom:10px}
+.big button{font:inherit;border:0;background:none;cursor:pointer;color:var(--fg)}
+.big button:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.pt{display:flex;flex-direction:column;align-items:center;gap:6px;font-family:Menlo,monospace!important;font-size:19px!important;padding:6px 8px 4px;border-radius:7px;border-bottom:3px solid var(--c)!important}
+.pt small{font-family:-apple-system,BlinkMacSystemFont,sans-serif;font-size:12px;color:var(--c)}
+.pt:hover{background:var(--alt)}
+.pt.sel{background:color-mix(in srgb,var(--c) 14%,transparent)}
+.pt.ign{--c:var(--line);color:var(--muted)!important}
+.pt.ign small{color:var(--muted)}
+.dl{display:flex;flex-direction:column;align-items:center;gap:6px;padding:0!important;margin:0 2px;cursor:pointer}
+.dl b{font-family:Menlo,monospace;font-size:17px;font-weight:600;min-width:26px;height:34px;display:grid;place-items:center;border-radius:7px;border:1.5px solid var(--acc);background:var(--accs);color:var(--acc)}
+.dl small{font-size:11px;color:var(--acc)}
+.dl:hover b{box-shadow:0 0 0 3px var(--accs)}
+.dl.off b{border:1.5px dashed var(--line);background:transparent;color:var(--muted)}
+.dl.off small{color:var(--muted)}
+.big{align-items:flex-start}
+.ext{font-family:Menlo,monospace;font-size:19px;color:var(--muted);padding:6px 4px}
+.menu{position:absolute;top:76px;left:372px;width:200px;background:var(--panel);border:1px solid var(--line);border-radius:8px;box-shadow:0 12px 30px #0003;padding:4px;z-index:2}
+.mi{display:flex;justify-content:space-between;padding:5px 9px;border-radius:5px}
+.mi:hover{background:var(--accs)}
+.mi span{color:var(--muted);font-size:12px}
+.mi.dis{color:var(--muted)}
+.sepm{height:1px;background:var(--line);margin:4px 2px}
+.note2{color:var(--muted);font-size:12px;margin:0 0 28px}
+.tabhead{display:flex;align-items:baseline;gap:12px;border-top:1px solid var(--line);padding-top:18px}
+.h3{font-size:14px;font-weight:600;margin:0}
+th{border-bottom:2px solid var(--c,var(--line))!important}
+th.fh{--c:var(--line)}
+.sec{font-size:11px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;margin:18px 0 8px}
+/* folders */
+.folders{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-start;position:relative}
+.fold{display:flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:9px;padding:6px 10px;background:var(--panel);cursor:pointer}
+.fold.open{border-color:var(--acc);box-shadow:0 0 0 3px var(--accs)}
+.fold svg{width:18px;height:18px;fill:var(--acc);opacity:.85}
+.fold .n{color:var(--fg2);font-size:12px}
+.fold .car{color:var(--fg2);font-size:10px}
+.add{border:1px dashed var(--line);border-radius:9px;padding:6px 12px;color:var(--fg2);background:transparent}
+.pop[hidden]{display:none}
+.pop{position:absolute;top:40px;left:0;width:360px;background:var(--panel);border:1px solid var(--line);border-radius:10px;box-shadow:0 12px 32px #0003;z-index:3}
+.pop .path{padding:9px 12px;font-size:11px;color:var(--muted);border-bottom:1px solid var(--line);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pop ul{list-style:none;margin:0;padding:4px;max-height:196px;overflow:auto}
+.pop li{padding:5px 8px;border-radius:6px;font-size:12px;display:flex;gap:8px}
+.pop li:hover{background:var(--alt)}
+.pop li .ic{color:var(--muted)}
+.pop .acts{display:flex;gap:4px;padding:6px;border-top:1px solid var(--line)}
+.pop .acts span{padding:5px 8px;border-radius:6px;font-size:12px;color:var(--fg)}
+.pop .acts span.del{color:var(--err);margin-left:auto}
+/* file names */
+.row{display:flex;align-items:center;gap:10px;margin-bottom:12px}
+.lbl{color:var(--fg2);width:86px;flex:none}
+.seg{display:inline-flex;background:var(--alt);border-radius:8px;padding:2px}
+.seg span{padding:3px 12px;border-radius:6px;color:var(--fg2);font-family:Menlo,monospace;font-size:12px}
+.seg span.on{background:var(--panel);color:var(--fg);box-shadow:0 1px 2px #0002}
+.name{display:flex;flex-wrap:wrap;align-items:flex-start;gap:0;padding:14px;border:1px solid var(--line);border-radius:10px;background:var(--canvas)}
+.part{display:flex;flex-direction:column;gap:6px;align-items:stretch}
+.tok{font-family:Menlo,monospace;font-size:13px;padding:4px 8px;border-radius:6px;border-bottom:3px solid var(--c);background:color-mix(in srgb,var(--c) 12%,transparent);color:var(--fg);text-align:center}
+.tok.ign{--c:var(--line);background:transparent;color:var(--muted)}
+.sep{font-family:Menlo,monospace;font-size:13px;color:var(--muted);padding:4px 2px}
+.dd{font-size:12px;border:1px solid var(--line);border-radius:6px;padding:3px 6px;background:var(--panel);color:var(--fg);display:flex;justify-content:space-between;gap:6px}
+.dd.ign{color:var(--muted)}
+.dd:after{content:"▾";color:var(--fg2);font-size:10px}
+.hint{font-size:12px;color:var(--muted);margin-top:8px}
+table{border-collapse:collapse;width:100%;font-size:12px;margin-top:4px}
+th{text-align:left;font-weight:600;color:var(--fg2);padding:6px 10px;border-bottom:1px solid var(--line)}
+th i{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--c);margin-right:6px}
+td{padding:6px 10px;border-bottom:1px solid var(--line)}
+td.f{font-family:Menlo,monospace;color:var(--fg2);font-size:11px}
+tr.bad td{color:var(--warn)}
+.ok{color:var(--ok);font-weight:600}
+.ft{display:flex;gap:8px;justify-content:flex-end;padding:12px 16px;border-top:1px solid var(--line)}
+.ft span{padding:6px 14px;border-radius:7px;border:1px solid var(--line)}
+.ft .pri{background:var(--acc);color:var(--onacc);border-color:var(--acc);font-weight:600}
+.note{max-width:980px;margin:0 20px 30px;color:var(--fg2)}
+.note li{margin:4px 0}
+</style></head>
+<body>
+<div class="top"><h1>Import, Detailansicht (Mockup v4)</h1><button onclick="document.body.classList.toggle('dark')">Hell / Dunkel</button></div>
+
+<div class="stage"><div class="ndv">
+  <div class="hd">
+    <svg viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M4 19h16"/></svg><b>Import</b>
+    <span class="x">✕</span>
+  </div>
+  <div class="body">
+    <aside class="side">
+      <div class="sidelbl">Ordner</div>
+      <ul class="tree">
+        <li class="dir open" onclick="this.classList.toggle('open')"><span class="tw">▾</span><svg viewBox="0 0 24 24"><path d="M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span class="dn">blind</span><span class="n">7</span></li>
+        <ul class="kids"><li class="img sel"><span class="ic">▫</span>…20x_013.tif</li><li class="img"><span class="ic">▫</span>…20x_014.tif</li><li class="img"><span class="ic">▫</span>…20x_015.tif</li><li class="img"><span class="ic">▫</span>…20x_016.tif</li><li class="img"><span class="ic">▫</span>…20x_017.tif</li><li class="img"><span class="ic">▫</span>…20x_018.tif</li><li class="img"><span class="ic">▫</span>…20x_019.tif</li></ul>
+        <li class="dir" onclick="this.classList.toggle('open')"><span class="tw">▾</span><svg viewBox="0 0 24 24"><path d="M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span class="dn">2026-11-12 Tag 2</span><span class="n">24</span></li>
+        <ul class="kids"><li class="img"><span class="ic">▫</span>…</li></ul>
+        <li class="dir" onclick="this.classList.toggle('open')"><span class="tw">▾</span><svg viewBox="0 0 24 24"><path d="M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span class="dn">2026-11-19 Tag 9</span><span class="n">31</span></li>
+        <ul class="kids"><li class="img"><span class="ic">▫</span>…</li></ul>
+      </ul>
+      <div class="sidefoot"><span class="pm">+</span><span class="pm">−</span><span class="sum">62 Bilder in 3 Ordnern</span></div>
+    </aside>
+    <div class="main">
+      <h2 class="h">So wird der Dateiname gelesen</h2>
+      <p class="lede">Die blauen Kästchen sind die Trennzeichen: Ein Klick schaltet um, ob dort getrennt wird. Klicke auf einen Teil, um zu wählen, was er bedeutet.</p>
+
+      <div class="big" id="name">
+        <button class="pt" style="--c:var(--r4)" data-r="Datum">2026-11-12<small>Datum</small></button>
+        <button class="dl" title="Hier wird getrennt. Klick: nicht mehr trennen"><b>-</b><small>trennt</small></button>
+        <button class="pt ign">C2C12<small>ignoriert</small></button>
+        <button class="dl" title="Hier wird getrennt. Klick: nicht mehr trennen"><b>-</b><small>trennt</small></button>
+        <button class="pt" style="--c:var(--r3)">Ki67<small>Marker</small></button>
+        <button class="dl" title="Hier wird getrennt. Klick: nicht mehr trennen"><b>-</b><small>trennt</small></button>
+        <button class="pt sel" style="--c:var(--r1)">P2ME02R2<small>Proband</small></button>
+        <button class="dl" title="Hier wird getrennt. Klick: nicht mehr trennen"><b>-</b><small>trennt</small></button>
+        <button class="pt ign">20x<small>ignoriert</small></button>
+        <button class="dl" title="Hier wird getrennt. Klick: nicht mehr trennen"><b>_</b><small>trennt</small></button>
+        <button class="pt" style="--c:var(--r2)">013<small>Bild-Nr.</small></button>
+        <button class="dl off" title="Hier wird nicht getrennt. Klick: trennen"><b>.</b><small>verbindet</small></button><span class="ext">tif</span>
+        <div class="menu">
+          <div class="mi">Proband<span>✓</span></div><div class="mi">Gruppe</div><div class="mi">Zeitpunkt</div><div class="mi">Zelltyp</div>
+          <div class="mi dis">Marker<span>bei Ki67</span></div><div class="mi dis">Datum<span>bei 2026-11-12</span></div><div class="mi dis">Bild-Nr.<span>bei 013</span></div>
+          <div class="sepm"></div><div class="mi">ignorieren</div>
+        </div>
+      </div>
+      <p class="note2">Beispiel: das in der Seitenleiste gewählte Bild. Ein Datum wie 2026-11-12 bleibt immer ein Teil.</p>
+
+      <div class="tabhead"><h3 class="h3">Alle Dateien</h3><span class="ok">30 von 31 gelesen</span></div>
+      <table>
+        <tr><th style="--c:var(--r1)">Proband</th><th style="--c:var(--r3)">Marker</th><th style="--c:var(--r4)">Datum</th><th style="--c:var(--r2)">Bild-Nr.</th><th class="fh">Datei</th></tr>
+        <tr class="bad"><td colspan="4">Passt nicht: 4 statt 6 Teile. Wird beim Import übersprungen.</td><td class="f">Kontrolle ohne Antikörper.tif</td></tr>
+        <tr><td>P2ME02R2</td><td>Ki67</td><td>2026-11-12</td><td>013</td><td class="f">2026-11-12-C2C12-Ki67-P2ME02R2-20x_013.tif</td></tr>
+        <tr><td>P2ME02R2</td><td>Ki67</td><td>2026-11-12</td><td>014</td><td class="f">2026-11-12-C2C12-Ki67-P2ME02R2-20x_014.tif</td></tr>
+        <tr><td>P2ME02R2</td><td>Ki67</td><td>2026-11-12</td><td>015</td><td class="f">2026-11-12-C2C12-Ki67-P2ME02R2-20x_015.tif</td></tr>
+        <tr><td>P3ME01R1</td><td>Ki67</td><td>2026-11-19</td><td>001</td><td class="f">2026-11-19-C2C12-Ki67-P3ME01R1-20x_001.tif</td></tr>
+      </table>
+    </div>
+  </div>
+  <div class="ft"><span>Abbrechen</span><span class="pri">Speichern</span></div>
+</div></div>
+
+<ul class="note">
+  <li><b>Der Name ist das Bedienelement.</b> Ein Klick auf ein Trennzeichen (-, _, Leerzeichen, .) schaltet an oder aus, ob dort getrennt wird. Der eigene Regler „Trennen bei“ entfällt.</li>
+  <li>Ein Klick auf einen Teil öffnet ein Menü mit den Bedeutungen. Schon vergebene sind grau und sagen, bei welchem Teil sie stehen. Im Bild ist das Menü für P2ME02R2 offen.</li>
+  <li>Unter jedem Teil steht seine Bedeutung als Wort, in derselben Farbe wie die Linie darunter. Die Tabelle nutzt dieselben Farben als Linie unter dem Spaltenkopf. Es gibt keine Farbpunkte, und die Farbe steht nie allein.</li>
+  <li>Dateien, die nicht passen, stehen oben in der Tabelle und sagen, was mit ihnen passiert.</li>
+  <li>Nach Hallmark: keine gesperrten Großbuchstaben-Titel, keine Karte in der Karte, eine klare Überschrift und ein Satz.</li>
+</ul>
+</body></html>

@@ -1,5 +1,11 @@
 import sys
 
-from .qt.app import main
+try:
+    from .qt.splash import show
+    splash = show()                       # before the slow imports below: something on screen at once
+except Exception:                         # a start picture must never stop the start
+    splash = None
 
-sys.exit(main())
+from .qt.app import main  # noqa: E402
+
+sys.exit(main(splash))

@@ -65,7 +65,7 @@ def check_qt() -> None:
     """Can Qt start (platform plugin found)? Runs offscreen; also clears the
     macOS 'hidden' flag on the plugins first, as the app does at start."""
     try:
-        from nkreview.qt.app import unhide_qt_plugins
+        from nkreview.qt.splash import unhide_qt_plugins
         n = unhide_qt_plugins()
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
         from PySide6.QtWidgets import QApplication, QWidget

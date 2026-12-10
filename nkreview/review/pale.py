@@ -13,7 +13,6 @@ NUCLEUS = "nucleus"  # decision value until the study has its own classes (T029)
 
 def find(img: np.ndarray, pixel_size: float, cell_labels: np.ndarray, stain_vectors=None) -> list[dict]:
     """Proposals {"poly", "src", "p", "state": ""}, top to bottom, left to right."""
-    from skimage.measure import approximate_polygon, find_contours
     from ..detection import checker, versions
     from ..detection.detect import candidates, keep
     f = versions.current()
@@ -26,15 +25,25 @@ def find(img: np.ndarray, pixel_size: float, cell_labels: np.ndarray, stain_vect
         m = lab == k
         if not m.any() or (cell_labels[m] > 0).mean() > OVERLAP:
             continue
-        ys, xs = np.nonzero(m)
-        y0, x0 = ys.min(), xs.min()
-        cont = max(find_contours(np.pad(m[y0:ys.max() + 1, x0:xs.max() + 1], 1).astype(np.uint8), 0.5), key=len)
-        cont = approximate_polygon(cont, 0.8)
-        poly = [[round(float(x + x0 - 1), 1), round(float(y + y0 - 1), 1)] for y, x in cont]
-        out.append({"poly": poly, "src": sorted(c.sources[orig[k - 1] - 1]), "p": round(float(p[k - 1]), 3),
-                    "state": "", "x": round(float(xs.mean()), 1), "y": round(float(ys.mean()), 1)})
-    out.sort(key=lambda d: (int(d["y"] // 120), d["x"] if int(d["y"] // 120) % 2 == 0 else -d["x"]))
-    return out
+        out.append(proposal(m, sorted(c.sources[orig[k - 1] - 1]), float(p[k - 1])))
+    return reading_order(out)
+
+
+def proposal(m: np.ndarray, src: list, p: float) -> dict:
+    """One round-2 proposal {"poly", "src", "p", "state": "", "x", "y"} from its mask."""
+    from skimage.measure import approximate_polygon, find_contours
+    ys, xs = np.nonzero(m)
+    y0, x0 = ys.min(), xs.min()
+    cont = max(find_contours(np.pad(m[y0:ys.max() + 1, x0:xs.max() + 1], 1).astype(np.uint8), 0.5), key=len)
+    cont = approximate_polygon(cont, 0.8)
+    poly = [[round(float(x + x0 - 1), 1), round(float(y + y0 - 1), 1)] for y, x in cont]
+    return {"poly": poly, "src": list(src), "p": round(p, 3), "state": "",
+            "x": round(float(xs.mean()), 1), "y": round(float(ys.mean()), 1)}
+
+
+def reading_order(props: list[dict]) -> list[dict]:
+    """Top to bottom in 120 px bands, left to right, then right to left (a snake)."""
+    return sorted(props, key=lambda d: (int(d["y"] // 120), d["x"] if int(d["y"] // 120) % 2 == 0 else -d["x"]))
 
 
 def next_open(props: list[dict], after: int = -1) -> int:

@@ -96,6 +96,7 @@ QToolTip {{ background: {T['tooltip_bg']}; color: {T['tooltip_fg']}; border: non
 QLabel#draftNote {{ color: {T['accent_warn']}; font-weight: 600; }}
 QLabel#caption {{ color: {T['fg_muted']}; font-size: 10px; }}
 QLabel#banner {{ color: {T['accent_warn']}; font-style: italic; }}
+QLabel#staleBar {{ background: {T['accent_soft']}; color: {T['fg']}; border-radius: 8px; padding: 7px 12px; margin-bottom: 6px; }}
 
 QPushButton#study {{
     border: none; border-radius: 8px; background: transparent; min-height: 36px;
@@ -167,6 +168,83 @@ QToolButton#sideHide:hover {{ background: {T['sidebar_alt_bg']}; }}
 QToolBar#sideStrip {{ background: {T['sidebar_bg']}; border: none; border-right: 1px solid {T['border']}; spacing: 8px; padding: 6px 2px; }}
 QFrame#toast {{ background: {T['accent_soft']}; border-radius: 8px; margin-bottom: 8px; }}
 QLabel#toastText {{ color: {T['fg']}; }}
+QFrame#stationCard {{ background: {T['panel_bg']}; border: 1px solid {T['border']}; border-radius: 14px; }}
+QFrame#stationHead {{ border-bottom: 1px solid {T['border']}; background: transparent; }}
+QFrame#stationFoot {{ border-top: 1px solid {T['border']}; background: transparent; }}
+QLabel#stationTitle {{ font-size: 15px; font-weight: 600; }}
+QScrollArea#stationLeft, QWidget#stationLeftBody {{ background: {T['panel_bg']}; border: none; }}
+QScrollArea#stationLeft {{ border-right: 1px solid {T['border']}; border-bottom-left-radius: 14px; }}
+QFrame#stationRight {{ background: {T['canvas_bg']}; border: none; }}
+QLabel#sectionLabel {{ color: {T['fg_muted']}; font-size: 11px; font-weight: 600; letter-spacing: 0.5px; padding-top: 14px; padding-bottom: 2px; }}
+QLabel[class~="muted"] {{ color: {T['fg_secondary']}; }}
+QFrame#modelRow {{ background: {T['panel_bg']}; border: 1px solid {T['border']}; border-radius: 9px; }}
+QFrame#modelRow[off="true"] QLabel#modelName {{ color: {T['fg_muted']}; }}
+QLabel#modelRank {{ color: {T['fg_muted']}; min-width: 10px; }}
+QLabel#modelFound {{ color: {T['fg_secondary']}; font-size: 12px; }}
+QPushButton[class~="addModel"] {{ border: 1px dashed {T['border']}; background: transparent; color: {T['fg_secondary']}; border-radius: 9px; padding: 6px 10px; text-align: left; }}
+QPushButton[class~="addModel"]:hover {{ border-color: {T['accent_primary']}; color: {T['accent_primary']}; }}
+QFrame#roundsBox {{ border: 1px solid {T['border']}; border-radius: 10px; background: {T['panel_bg']}; }}
+QLabel#roundCount {{ font-size: 15px; font-weight: 600; color: {T['fg']}; }}
+QLabel#previewImage {{ background: {T['panel_bg']}; border-radius: 10px; color: {T['fg_muted']}; }}
+QLabel#emptyState {{ background: {T['panel_bg']}; border-radius: 10px; color: {T['fg_secondary']}; padding: 24px; }}
+QLabel#statTile {{ background: {T['panel_bg']}; border: 1px solid {T['border']}; border-radius: 9px; padding: 8px 10px; color: {T['fg_secondary']}; }}
+QPushButton[class~="navLink"] {{ border: none; background: transparent; color: {T['fg_secondary']}; padding: 3px 9px; border-radius: 6px; min-height: 0; }}
+QPushButton[class~="navLink"]:hover {{ background: {T['accent_soft']}; color: {T['accent_primary']}; }}
+QPushButton[class~="linkBtn"] {{ border: none; background: transparent; color: {T['accent_primary']}; padding: 2px 0; min-height: 0; }}
+QToolButton[class~="closeBtn"] {{ border: none; background: transparent; color: {T['fg_secondary']}; font-size: 15px; min-width: 28px; min-height: 28px; border-radius: 7px; }}
+QToolButton[class~="closeBtn"]:hover {{ background: {T['hover']}; }}
+QToolButton[class~="segBtn"] {{ border: 1px solid {T['border']}; background: {T['sidebar_alt_bg']}; color: {T['fg_secondary']}; padding: 3px 12px; }}
+QToolButton[class~="segBtn"]:checked {{ background: {T['panel_bg']}; color: {T['fg']}; font-weight: 600; }}
+QPushButton[class~="chip"][class~="needChip"] {{ border: 1px solid {T['accent_warn']}; color: {T['accent_warn']}; }}
+QWidget#stationLeftBody QPushButton[class~="chip"] {{ min-height: 24px; border-radius: 12px; padding: 0 10px; font-size: 12px; }}
+QWidget#stationLeftBody QPushButton[class~="chip"]:checked {{ border: 1px solid {T['accent_primary']}; background: {T['accent_soft']}; color: {T['accent_primary']}; font-weight: 400; }}
+QFrame#settingsPop {{ background: {T['panel_bg']}; border: 1px solid {T['border']}; border-radius: 12px; }}
+QToolButton#settingsTile {{ background: {T['bg']}; border: 1px solid {T['border']}; border-radius: 10px; }}
+QToolButton#settingsTile:hover {{ border-color: {T['accent_primary']}; background: {T['accent_soft']}; }}
+QToolButton#settingsTile:focus {{ border: 2px solid {T['accent_primary']}; }}
+QLabel#tileTitle {{ font-size: 14px; font-weight: 600; }}
+QLabel#tileSub {{ font-size: 11px; color: {T['fg_muted']}; }}
+QToolButton#paneBtn {{ border: none; border-radius: 6px; padding: 4px; }}
+QToolButton#paneBtn:hover {{ background: {T['hover']}; }}
+QToolButton#paneBtn:checked {{ background: transparent; }}
+QSplitter#panes::handle {{ background: {T['border']}; }}
+QFrame#commentCard {{ background: {T['panel_bg']}; border: 1px solid {T['border']}; border-radius: 12px; }}
+QFrame#commentTile {{ background: {T['bg']}; border: 1px solid {T['border']}; border-radius: 10px; }}
+QFrame#commentTile[own="true"] {{ background: {T['accent_soft']}; border-color: {T['accent_soft']}; }}
+QLabel#tileMeta {{ font-size: 11px; color: {T['fg_secondary']}; }}
+QToolButton#cardTool {{ border: none; border-radius: 5px; padding: 2px; }}
+QToolButton#cardTool:hover {{ background: {T['hover']}; }}
+QToolButton#cardTool::menu-indicator {{ image: none; width: 0; }}
+QPlainTextEdit#commentEditor:focus {{ border: 2px solid {T['accent_primary']}; }}
+QLabel#sideLabel {{ font-size: 12px; font-weight: 600; color: {T['fg_secondary']}; padding: 2px 6px 4px; }}
+QTreeWidget#folderTree {{ background: transparent; border: none; font-size: 12px; }}
+QTreeWidget#folderTree::item {{ padding: 3px 2px; border-radius: 6px; }}
+QTreeWidget#folderTree::item:selected {{ background: {T['accent_soft']}; color: {T['accent_primary']}; }}
+QToolButton[class~="sideBtn"] {{ border: none; border-radius: 5px; min-width: 24px; min-height: 22px; font-size: 15px; color: {T['fg_secondary']}; }}
+QToolButton[class~="sideBtn"]:hover {{ background: {T['hover']}; }}
+QLabel#h2 {{ font-size: 17px; font-weight: 600; }}
+QLabel#h3 {{ font-size: 14px; font-weight: 600; }}
+QPushButton#namePart {{ background: transparent; border: none; border-radius: 7px; border-bottom-left-radius: 0; border-bottom-right-radius: 0; }}
+QPushButton#namePart:hover {{ background: {T['hover']}; }}
+QPushButton#namePart:focus {{ background: {T['accent_soft']}; }}
+QLabel#namePartText, QLabel#nameExt {{ font-family: Menlo, monospace; font-size: 18px; }}
+QLabel#nameExt {{ color: {T['fg_muted']}; padding-top: 6px; }}
+QLabel#namePartRole, QLabel#sepLabel {{ font-size: 11px; }}
+QPushButton#sepBox {{ font-family: Menlo, monospace; font-size: 16px; font-weight: 600; min-width: 26px; max-width: 26px; min-height: 32px; max-height: 32px; padding: 0;
+  border-radius: 7px; border: 1.5px dashed {T['border']}; background: transparent; color: {T['fg_muted']}; }}
+QPushButton#sepBox:checked {{ border: 1.5px solid {T['accent_primary']}; background: {T['accent_soft']}; color: {T['accent_primary']}; }}
+QPushButton#sepBox:focus {{ outline: none; border-width: 2px; }}
+QLabel#sepLabel {{ color: {T['fg_muted']}; }}
+QLabel#sepLabel[on="true"] {{ color: {T['accent_primary']}; }}
+QFrame[class~="divider"] {{ color: {T['border']}; background: {T['border']}; max-height: 1px; border: none; }}
+QLabel#tokenText {{ font-family: Menlo, monospace; font-size: 12px; }}
+QWidget#stationLeftBody QComboBox {{ min-width: 0; }}
+QListWidget#rankList {{ border: none; background: transparent; }}
+QListWidget#rankList::item {{ border: 1px solid {T['border']}; border-radius: 9px; padding: 6px 8px; margin: 2px 0; background: {T['panel_bg']}; }}
+QLabel[class~="warnText"] {{ color: {T['accent_warn']}; }}
+QLabel#rankDot {{ background: {T['sidebar_alt_bg']}; color: {T['fg_secondary']}; border-radius: 9px; font-size: 11px; }}
+QToolButton[class~="zoomBtn"] {{ min-width: 26px; min-height: 26px; border: 1px solid {T['border']}; border-radius: 7px;
+    background: {T['panel_bg']}; color: {T['fg_secondary']}; }}
 QFrame#kneeBox {{ background: {_mix(T['panel_bg'], T['accent_warn'], 0.10)}; border-radius: 8px; }}
 QPushButton#toastBack {{ border: none; background: transparent; color: {T['accent_primary']}; font-weight: 600; padding: 2px 8px; }}
 QComboBox QAbstractItemView {{
@@ -325,7 +403,6 @@ QFrame#metricCard QLabel {{ background: transparent; }}
 /* review mode: tool rail, round steps, decision pill, nucleus card (mockup 2026-12-07) */
 QFrame#rail {{ background: {T['sidebar_bg']}; border: none; border-right: 1px solid {T['border']};
     border-top-left-radius: 12px; border-bottom-left-radius: 12px; }}
-QLabel#railCap {{ color: {T['fg_muted']}; font-size: 9px; font-weight: 600; }}
 QToolButton[class~="rail"] {{ border: none; border-radius: 10px; background: transparent; color: {T['fg_secondary']};
     min-width: 66px; max-width: 66px; min-height: 50px; font-size: 11px; padding: 3px 0; }}
 QToolButton[class~="rail"]:hover {{ background: {T['hover']}; }}

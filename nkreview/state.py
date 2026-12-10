@@ -17,6 +17,7 @@ from .objects import MANUAL_ID_BASE, OWNER  # noqa: E402,F401 — re-exported
 
 LEGACY = ("confirmed", "discarded", "decisions", "manual", "classification")   # 0.11: a view now
 BACKUP_DIR = "backup-0.11"
+RESEG_BACKUP_DIR = "backup-resegmented"     # review files as they were before a new segmentation
 
 
 def _write_json(path: Path, data: dict) -> None:
@@ -178,6 +179,35 @@ class Review:
         self.objects, self.labels, self.image_labels = d["objects"], d["labels"], d["image_labels"]
 
 
+def backup_review(folder: Path, image: Path) -> None:
+    """Copy the review file (as schema 2) into backup-resegmented before a new segmentation."""
+    import datetime as _dt
+    import shutil
+    p = Review.path(folder, image)
+    if not p.exists():
+        return
+    if json.loads(p.read_text("utf-8")).get("schema") != 2:     # a 0.11 file: schema 2 first (keeps its own backup)
+        Review.load(folder, image).save(folder, image)
+    bak = cache_dir(folder) / RESEG_BACKUP_DIR / f"{p.stem}.{_dt.datetime.now():%Y%m%d-%H%M%S-%f}_review.json"
+    bak.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(p, bak)
+
+
+def carry_over_review(folder: Path, image: Path, old, new, new_props: list | None, backed_up: bool = False) -> dict:
+    """Back up the review file, then move its judgements to the new segmentation (objects.carry_over).
+    No review file: nothing to carry, counts are 0."""
+    from .objects import carry_over
+    p = Review.path(folder, image)
+    if not p.exists():
+        return {"kept": 0, "drawn": 0, "dropped": 0, "open": 0}
+    if not backed_up:
+        backup_review(folder, image)
+    d = json.loads(p.read_text("utf-8"))
+    n = carry_over(d, old, new, new_props)
+    _write_json(p, d)
+    return n
+
+
 def _sha256(path: Path) -> str:
     """Image identity across computers (research R13); '' if the image is not there."""
     import hashlib
@@ -201,7 +231,8 @@ def move_image(folder: Path, image: Path, new_folder: Path, new_image: Path) -> 
     stem = lambda f, im: "__".join(im.relative_to(f).with_suffix("").parts)
     old, new = stem(folder, image), stem(new_folder, new_image)
     pairs = [(cache_dir(folder) / f"{old}{suf}", cache_dir(new_folder) / f"{new}{suf}")
-             for suf in ("_review.json", "_cellpose.npz", "_cellpose.json", "_contrast.jpg", "_pale.json")]
+             for suf in ("_review.json", "_cellpose.npz", "_cellpose.json", "_contrast.jpg", "_pale.json",
+                         "_found_by.json")]
     if any(dst.exists() for src, dst in pairs if src.exists()):
         raise FileExistsError(f"{new_image.name}: its review already exists in {new_folder}")
     new_image.parent.mkdir(parents=True, exist_ok=True)

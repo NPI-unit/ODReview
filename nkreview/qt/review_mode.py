@@ -7,8 +7,8 @@ from __future__ import annotations
 import traceback
 
 import numpy as np
-from PySide6.QtCore import QRect, QSize, Qt, QThread, Signal
-from PySide6.QtGui import QPixmap
+from PySide6.QtCore import QEvent, QObject, QRect, QSize, Qt, QThread, Signal
+from PySide6.QtGui import QFontMetrics, QPixmap
 from PySide6.QtWidgets import (
     QButtonGroup, QFrame, QGridLayout, QHBoxLayout, QLabel, QProgressBar, QPushButton, QStackedWidget,
     QToolButton, QVBoxLayout, QWidget,
@@ -25,15 +25,14 @@ RAIL = (("Decide", (("approve", "check", "Approve", "C", "railApprove", False),
                     ("trim", "trim", "Trim", "T", "", False))),
         ("Edit", (("select", "select", "Select", "1", "", True),
                   ("draw", "draw", "Draw", "2", "", True),
-                  ("i0", "field", "I₀ field", "3", "", True),
-                  ("note", "note", "Note", "4", "", True),
+                  ("note", "note", "Note", "3", "", True),
                   ("delete", "trash", "Delete", "Del", "", False))),
         ("View", (("contrast", "contrast", "Contrast", "K", "railContrast", True),
                   ("outlines", "outline", "Outlines", "O", "railContrast", True),
                   ("fields", "fields", "I₀ fields", "I", "railContrast", True),
                   ("split", "panel", "Split", "V", "", True),
                   ("fit", "fit", "Fit", "F", "", False))))
-TOOLS = ("select", "draw", "i0", "note")
+TOOLS = ("select", "draw", "note")
 ZOOM = 148
 
 
@@ -59,13 +58,14 @@ class ToolRail(QFrame):
         super().__init__(parent)
         self.setObjectName("rail")
         lay = QVBoxLayout(self); lay.setContentsMargins(6, 8, 6, 8); lay.setSpacing(3)
+        lay.setSizeConstraint(QVBoxLayout.SetNoConstraint)     # may get shorter than with labels
         self.buttons: dict[str, QToolButton] = {}
         self._icons: dict[str, str] = {}
         self.tools = QButtonGroup(self)
-        for g, (cap, items) in enumerate(RAIL):
+        self._need = 0                  # height with labels; below it every button shows its icon only
+        for g, (_cap, items) in enumerate(RAIL):
             if g:
                 sep = QFrame(objectName="sep"); sep.setFixedHeight(1); lay.addWidget(sep)
-            lay.addWidget(QLabel(cap.upper(), objectName="railCap"), 0, Qt.AlignHCenter)
             for key, ic, label, sc, name, check in items:
                 lay.addWidget(self._button(key, ic, label, sc, name, check, on), 0, Qt.AlignHCenter)
         lay.addStretch(1)
@@ -84,6 +84,20 @@ class ToolRail(QFrame):
             self.tools.addButton(b)
         self.buttons[key] = b; self._icons[key] = ic
         return b
+
+    def minimumSizeHint(self) -> QSize:
+        return QSize(super().minimumSizeHint().width(), 0)
+
+    def resizeEvent(self, e) -> None:
+        super().resizeEvent(e)
+        labels = next(iter(self.buttons.values())).toolButtonStyle() == Qt.ToolButtonTextUnderIcon
+        if labels:
+            self._need = self.layout().sizeHint().height()
+        short = self.height() < self._need
+        if short == labels:             # all or none: never some buttons with text and some without
+            style = Qt.ToolButtonIconOnly if short else Qt.ToolButtonTextUnderIcon
+            for b in self.buttons.values():
+                b.setToolButtonStyle(style)
 
     def paint_icons(self) -> None:
         from .icons import icon
@@ -107,6 +121,8 @@ class StepBar(QWidget):
         super().__init__(parent)
         lay = QHBoxLayout(self); lay.setContentsMargins(0, 0, 0, 0); lay.setSpacing(6)
         self.steps: dict[int, QPushButton] = {}
+        self.compact = False            # number and count only, the name in the tooltip
+        self._now: tuple[int, dict] = (1, {})
         group = QButtonGroup(self)
         for n, label in ROUNDS.items():
             b = QPushButton(); b.setCheckable(True); b.setProperty("class", "step"); b.setFocusPolicy(Qt.NoFocus)
@@ -116,12 +132,44 @@ class StepBar(QWidget):
 
     def set(self, current: int, counts: dict) -> None:
         """counts: round -> (done, total) or None (not known yet)."""
+        self._now = (current, counts)
         for n, b in self.steps.items():
             c = counts.get(n)
             finished = c is not None and c[1] > 0 and c[0] >= c[1] and n != current
             mark = "✓" if finished else str(n)
-            b.setText(f"{mark}  {ROUNDS[n]}" + (f"  {c[0]}/{c[1]}" if c and n != 3 else ""))
+            count = f"{c[0]}/{c[1]}" if c and n != 3 else ""
+            b.setText(f"{mark} {count}".strip() if self.compact else f"{mark}  {ROUNDS[n]}" + (f"  {count}" if count else ""))
             b.setChecked(n == current)
+
+
+    def set_compact(self, on: bool) -> None:
+        if on != self.compact:
+            self.compact = on
+            self.set(*self._now)
+
+
+def fit_head(name: QLabel, full: str, steps: StepBar, avail: int, min_name: int = 140) -> None:
+    """Image header (2026-12-10): file name, then the rounds. When short of room the name is elided
+    in the middle first; only then do the rounds drop their names. `avail`: room for name and rounds."""
+    fm, gap = QFontMetrics(name.font()), 12
+    steps.set_compact(False)
+    wide = steps.sizeHint().width()
+    if fm.horizontalAdvance(full) + gap + wide > avail and avail - gap - wide < min_name:
+        steps.set_compact(True)
+    room = max(40, avail - gap - steps.sizeHint().width())
+    name.setText(fm.elidedText(full, Qt.ElideMiddle, room))
+
+
+class OnResize(QObject):
+    """Calls `fn` after `widget` changes size."""
+    def __init__(self, widget: QWidget, fn):
+        super().__init__(widget)
+        self.fn = fn; widget.installEventFilter(self)
+
+    def eventFilter(self, obj, e) -> bool:
+        if e.type() == QEvent.Resize:
+            self.fn()
+        return False
 
 
 class DecisionPill(QFrame):

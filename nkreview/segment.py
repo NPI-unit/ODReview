@@ -63,6 +63,8 @@ class CellposeParams:
     input: str = "rgb"
     # InstanSeg only: µm per pixel (set by the magnification preset). 0 = unknown.
     pixel_size: float = 0.0
+    # The study's ranked model list and round limits (models_key()); "" = one model, as before.
+    models_key: str = ""
 
 
 # ─────────────────────────────────────────────
@@ -241,7 +243,7 @@ def _same_params(info: dict, p: CellposeParams) -> bool:
     """A field missing from an older cache counts as its default, so adding a
     field does not throw away every cached segmentation."""
     default = CellposeParams()
-    return all(info.get(k, getattr(default, k)) == v for k, v in asdict(p).items())
+    return all(info.get(k, getattr(default, k)) == v for k, v in asdict(p).items() if k != "models_key")
 
 
 @functools.lru_cache(maxsize=4096)
@@ -324,6 +326,57 @@ def cellpose_for_image(folder: Path, image: Path, img: np.ndarray,
                                 "created_at": _dt.datetime.now().isoformat(timespec="seconds")},
                                indent=2), "utf-8")
     return masks
+
+
+def models_key(models: list, rounds: dict) -> str:
+    """Identity of a ranked model list: the ticked models in rank order with their settings,
+    and the round limits. "" for a study's single legacy entry (no "params"): that study
+    keeps the one-model path and its caches stay valid."""
+    on = [m for m in models or [] if m.get("enabled", True)]
+    if len(models or []) == 1 and "params" not in models[0]:
+        return ""
+    import hashlib
+    blob = json.dumps({"models": [{k: m.get(k) for k in ("name", "path", "params")} for m in on],
+                       "agree_min": rounds.get("agree_min"), "pale_grey": rounds.get("pale_grey")}, sort_keys=True)
+    return hashlib.sha1(blob.encode()).hexdigest()[:16]
+
+
+def segment_image(folder: Path, image: Path, img: np.ndarray, p: CellposeParams, models: list, rounds: dict,
+                  pale: bool, stain_vectors: list | None = None, force: bool = False) -> np.ndarray:
+    """The ranked models on one image (research R4/R6). Round 1 goes into the label cache,
+    round 2 into _pale.json as proposals (the review's round 2), found_by into _found_by.json.
+    Without the pale round (pale=False) everything is round 1. Returns round 1."""
+    from .detection import models as reg
+    from .detection.rank import rank, split
+    from .review.pale import proposal, reading_order
+    p = params_for_image(image, p)
+    if not force and not is_stale(folder, image, p):
+        hit = cached_cellpose(folder, image, p)
+        if hit is not None:
+            return hit
+    on = [m for m in models if m.get("enabled", True)]
+    px = image_pixel_size(image)
+    r = rank({m["name"]: reg.run(m, img, px, stain_vectors) for m in on}, img, rounds)
+    if not pale:
+        r.round_of = [1] * len(r.round_of)
+    one, two = split(r)
+    props = reading_order([proposal(r.labels == k + 1, r.found_by[k], 1.0) for k in two])
+    npz, meta = _cp_paths(folder, image)
+    np.savez_compressed(npz, masks=one.astype(np.uint16))
+    _extra(folder, image, "_found_by.json").write_text(
+        json.dumps([f for f, rd in zip(r.found_by, r.round_of) if rd == 1]), "utf-8")
+    save_pale(folder, image, props)
+    meta.write_text(json.dumps({**asdict(p), "models": [m["name"] for m in on],
+                                "created_at": _dt.datetime.now().isoformat(timespec="seconds")}, indent=2), "utf-8")
+    return one
+
+
+def cached_found_by(folder: Path, image: Path) -> list | None:
+    """found_by of the round-1 objects 1..n of a ranked segmentation; None = none stored."""
+    try:
+        return json.loads(_extra(folder, image, "_found_by.json").read_text("utf-8"))
+    except (OSError, ValueError):
+        return None
 
 
 def has_cellpose_cache(folder: Path, image: Path, p: CellposeParams) -> bool:
@@ -448,9 +501,35 @@ def save_pale(folder: Path, image: Path, props: list | None) -> None:
         f.write_text(json.dumps(props), "utf-8")
 
 
+def cached_labels_any(folder: Path, image: Path) -> np.ndarray | None:
+    """The stored labels whatever they were made with (the old side of a carry-over)."""
+    try:
+        with np.load(_cp_paths(folder, image)[0]) as z:
+            return z["masks"].astype(np.int32)
+    except (OSError, ValueError, KeyError):
+        return None
+
+
+def cache_key(folder: Path, image: Path) -> str | None:
+    """models_key the cached segmentation was made with; None = no segmentation stored."""
+    try:
+        return json.loads(_cp_paths(folder, image)[1].read_text("utf-8")).get("models_key", "")
+    except (OSError, ValueError):
+        return None
+
+
+def is_stale(folder: Path, image: Path, p: CellposeParams) -> bool:
+    """Segmented, but with another model list than the study has now: an older segmentation.
+    It stays readable (judgements refer to it) until the image is segmented again."""
+    k = cache_key(folder, image)
+    return k is not None and k != p.models_key
+
+
 def is_prepared(folder: Path, image: Path, p: CellposeParams, pale: bool) -> bool:
-    """Contours, enhanced view and (if the study has the pale round) its candidates are all there."""
-    if not has_cellpose_cache(folder, image, p) or not _extra(folder, image, "_contrast.jpg").exists():
+    """Contours (with the study's model list), enhanced view and (if the study has the pale round)
+    its candidates are all there."""
+    if not has_cellpose_cache(folder, image, p) or is_stale(folder, image, p) \
+            or not _extra(folder, image, "_contrast.jpg").exists():
         return False
     if not pale or _extra(folder, image, "_pale.json").exists():
         return True

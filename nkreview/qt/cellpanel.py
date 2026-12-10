@@ -362,6 +362,7 @@ class CellPanel(QWidget):
             kl.addWidget(w)
         self.knee.hide()
         lay.addWidget(self.knee)
+        self.obj = QLabel(""); self.obj.setTextFormat(Qt.RichText); lay.addWidget(self.obj)
         self.details = QWidget(); dl = QVBoxLayout(self.details); dl.setContentsMargins(0, 0, 0, 0); dl.setSpacing(8)
         more = QWidget(); grid = QGridLayout(more); grid.setContentsMargins(0, 0, 0, 0); grid.setSpacing(6)
         self.c_i0 = Card("Background I₀"); self.c_pix = Card("Pixel OD inside")
@@ -386,6 +387,14 @@ class CellPanel(QWidget):
         outer = QVBoxLayout(self); outer.setContentsMargins(0, 0, 0, 0); outer.setSpacing(8)
         outer.addWidget(self.head); outer.addWidget(self.details)
         self.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)
+
+    def show_object(self, lines: list[tuple[str, str]]) -> None:
+        """Labels per group, found by, probability: two columns, label muted."""
+        from .style import T as _T
+        m = _T()["fg_muted"]
+        self.obj.setText("<table>" + "".join(f"<tr><td style='color:{m};padding-right:12px'>{tr(a)}</td><td>{b}</td></tr>"
+                                             for a, b in lines) + "</table>")
+        self.obj.setVisible(bool(lines))
 
     def show_knee(self, knee: dict | None, blind: bool = False) -> None:
         """knee: {width, slope, threshold, od, od_trim, area, area_trim, unit, trim, action} or None."""
@@ -428,7 +437,7 @@ class CellPanel(QWidget):
         self.title.setText(f"{self.noun} #{row['cell']}")
         fg, bg = status_colors(state_of(row))
         self.badge.setText(STATUS_TEXT[state_of(row)])
-        self.note.setText(f"❝  {note}" if note else "No note, N or tool 4 adds one")
+        self.note.setText(f"❝  {note}" if note else "No note, N or tool 3 adds one")
         self.note.setStyleSheet("color:#6A4FC4;" if note else "color: gray;")
         self.badge.setStyleSheet(f"color:{fg};background:{bg};border-radius:9px;padding:2px 10px;font-weight:600;")
         self.od.setText("–" if blind else _fmt(row["od"]))
@@ -442,7 +451,7 @@ class CellPanel(QWidget):
         self.c_i0.set(_fmt(row["i0"], 1), fields or "no background found")
         self.c_dab.set(_fmt(row["dab_od_mean"]), "deconvolution H-DAB")
         if row["i0"] is None:
-            msg, fg, bg = "No background next to the cell – set the I₀ fields by hand (tool 3)", "#975E0C", "#F8EFDF"
+            msg, fg, bg = "No background next to the cell – drag the I₀ fields with Select", "#975E0C", "#F8EFDF"
         elif s.i0_check == "relativ":
             ref, dev = row.get("i0_background"), row.get("i0_dev_pct")
             if dev is None:
@@ -462,7 +471,7 @@ class CellPanel(QWidget):
             else:
                 msg, fg, bg = (f"⚠  Background I₀ fields disagree by {spread:.1f} % (allowed ± "
                                f"{s.i0_rel_pct:g} %) – one may lie on debris. "
-                               "Move it (tool 3), draw new ones (R), or confirm (C) if they look right."), "#975E0C", "#F8EFDF"
+                               "Drag it with Select, draw new ones (R), or confirm (C) if they look right."), "#975E0C", "#F8EFDF"
         elif row["i0_ok"]:
             whose = "this image's fields" if s.i0_scope == "bild" else "the fields"
             msg, fg, bg = (f"✓  Background I₀ {_fmt(row['i0'], 1)} (mean of {whose}) "

@@ -254,6 +254,34 @@ def test_dates_stay_one_part():
     assert iso_date("31.02.2026") == "" and iso_date("2026-8-7") == "2026-08-07"
 
 
+
+FULL = ["2026-11-12-C2C12-Ki67-P2ME02R2-20x_013.tif", "2026-11-12-C2C12-Ki67-P2ME02R2-20x_014.tif",
+        "2026-11-19-C2C12-Ki67-P3ME01R1-20x_001.tif"]
+ROLES6 = ["datum", "ignorieren", "ignorieren", "proband", "ignorieren", "bildnr"]
+
+
+def test_ignored_part_may_be_missing():
+    from nkreview.study import parse_name, slot_values
+    d = ["_", "-"]
+    short = "2026-11-12-C2C12-P2ME02R2-20x_015.tif"          # no Ki67
+    known = slot_values(FULL + [short], d, ROLES6)
+    m = parse_name(short, d, ROLES6, known)
+    assert (m["proband"], m["bildnr"], m["datum"]) == ("P2ME02R2", "015", "2026-11-12")
+    assert parse_name(FULL[2], d, ROLES6, known)["proband"] == "P3ME01R1"     # full names as before
+
+
+def test_missing_needed_part_or_two_readings_are_not_guessed():
+    from nkreview.study import align_roles, slot_values, tokenize
+    d = ["_", "-"]
+    known = slot_values(FULL, d, ROLES6)
+    no_subject = tokenize("2026-11-12-C2C12-Ki67-20x_015.tif", d)          # needed part missing
+    assert align_roles(no_subject, ROLES6, known) == "parts"
+    roles = ["proband", "ignorieren", "ignorieren", "bildnr"]               # two free ignored slots
+    k2 = slot_values(["A_x_y_001.tif", "B_z_w_002.tif"], ["_"], roles)
+    assert align_roles(tokenize("C_q_003.tif", ["_"]), roles, k2) == "ambiguous"
+    assert align_roles(tokenize("C_x_003.tif", ["_"]), roles, k2) == ["proband", "ignorieren", "bildnr"]
+
+
 def test_study_images_groups_and_summary():
     from nkreview.export import export_study, summarize
     from nkreview.study import Study
@@ -660,29 +688,38 @@ def test_pixel_size_follows_the_objective_in_the_xmp():
         assert params_for_image(f, p).pixel_size == 0.293                                  # no XMP: study value
 
 
-def test_i0_field_is_dragged_with_the_left_button_and_esc_puts_it_back():
+def test_i0_field_is_dragged_with_select_while_shown_and_esc_puts_it_back():
+    """2026-12-10: no I₀ tool; Select grabs a shown field, a plain click still selects, hidden fields pan."""
     import os
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtCore import Qt
     from PySide6.QtTest import QTest
     from PySide6.QtWidgets import QApplication
-    from nkreview.qt.view import TOOL_I0, ImageView
+    from nkreview.qt import view as vw
     QApplication.instance() or QApplication(["test"])
-    v = ImageView(); v.resize(400, 400); v.set_pixmap(np.zeros((200, 200, 3), np.uint8))
-    v.set_fields([[50, 50], [150, 150]], 9); v.set_tool(TOOL_I0); v.resetTransform(); v.centerOn(100, 100)
-    moved, clicked = [], []
+    assert not hasattr(vw, "TOOL_I0") and not hasattr(vw.ImageView, "i0Clicked")
+    v = vw.ImageView(); v.resize(400, 400); v.set_pixmap(np.zeros((200, 200, 3), np.uint8))
+    v.set_fields([[50, 50], [150, 150]], 9); v.set_tool(vw.TOOL_SELECT); v.resetTransform(); v.centerOn(100, 100)
+    moved, cells = [], []
     v.i0Moved.connect(lambda k, x, y: moved.append((k, round(x), round(y))))
-    v.i0Clicked.connect(lambda x, y: clicked.append((round(x), round(y))))
+    v.cellClicked.connect(cells.append)
     at = lambda x, y: v.mapFromScene(x, y)
+    centre = v._view[:2]
     QTest.mousePress(v.viewport(), Qt.LeftButton, Qt.NoModifier, at(150, 150))
     QTest.mouseMove(v.viewport(), at(120, 140))
     QTest.mouseRelease(v.viewport(), Qt.LeftButton, Qt.NoModifier, at(120, 140))
-    assert moved == [(1, 120, 140)] and not clicked          # field 2 dragged, nothing added
-    QTest.mouseClick(v.viewport(), Qt.LeftButton, Qt.NoModifier, at(100, 20))
-    assert clicked == [(100, 20)]                            # next to the fields: a click, no jump
+    assert moved == [(1, 120, 140)] and v._view[:2] == centre      # field 2 dragged, the image did not pan
+    QTest.mouseClick(v.viewport(), Qt.LeftButton, Qt.NoModifier, at(50, 50))
+    assert len(moved) == 1 and cells == [0]                        # a click on a field: a plain select
     QTest.mousePress(v.viewport(), Qt.LeftButton, Qt.NoModifier, at(50, 50))
     QTest.mouseMove(v.viewport(), at(80, 80))
     assert v.cancel_field_drag() and v._field_items[0].pos().x() == 0   # Esc: back in place
+    QTest.mouseRelease(v.viewport(), Qt.LeftButton, Qt.NoModifier, at(80, 80))
+    assert len(moved) == 1
+    v.set_fields_visible(False)
+    QTest.mousePress(v.viewport(), Qt.LeftButton, Qt.NoModifier, at(50, 50))
+    assert v._pan is not None and v._field_drag < 0                # hidden fields: Select pans
+    QTest.mouseRelease(v.viewport(), Qt.LeftButton, Qt.NoModifier, at(80, 80))
     assert len(moved) == 1
 
 

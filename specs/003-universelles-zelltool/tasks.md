@@ -60,7 +60,7 @@ US3 Ablauf-Kette und Einstellungen (P1), US4 Erkennung nach Rangfolge (P2), US5 
 - [X] T013 [P] [US1] Logik ohne Qt in `nkreview/sidebar_model.py`: `groups(images, group_by)`, `next_open(images, current, status)`, Status offen/fertig/strittig/ausgeblendet aus Review-Datei (ab Phase 2 aus `final`, bis dahin aus `reviewed`/`classification`)
 - [X] T014 [US1] Widget `nkreview/qt/sidebar.py` (ersetzt Baum-Aufbau in `nkreview/qt/app.py` `_build_tree`): Gruppen mit Fortschritt, Pfeil zum Einklappen auf Streifen, Filter-Menü
 - [X] T015 [US1] „Nächstes offenes Bild“: Knopf und Taste N in `nkreview/qt/app.py`, automatisch weiter am Ende eines Probanden mit Banner-Hinweis
-- [ ] T016 [US1] Lokale Einstellungen der Leiste in `app.json` (data-model.md LocalSettings: `sidebar`) und Seite „Sidebar“ im Einstellungen-Fenster `nkreview/qt/studies.py` (Gruppieren 0–2 Rollen, Filter, an/aus)
+- [x] T016 [US1] Lokale Einstellungen der Leiste in `app.json` (data-model.md LocalSettings: `sidebar`) und Seite „Sidebar“ im Einstellungen-Fenster `nkreview/qt/studies.py` (Gruppieren 0–2 Rollen, Filter, an/aus)
 - [X] T017 [US1] DE-Texte in `nkreview/i18n.py`; Screenshots hell/dunkel in der Sandbox
 
 **Checkpoint**: Leiste nutzbar, auch ohne die übrigen Stories.
@@ -77,7 +77,7 @@ US3 Ablauf-Kette und Einstellungen (P1), US4 Erkennung nach Rangfolge (P2), US5 
 
 - [X] T018 [P] [US2] `tests/test_measures.py`: jeder Baustein an Kreis und Ellipse (Fläche, Umfang, Durchmesser, Radius, Achsen, Rundheit, Solidity), px ohne Pixelgröße, µm mit; `od_mean` = `measure.measure_cell` am selben Kern (contracts/measure-module.md)
 - [X] T019 [P] [US2] `tests/test_rim.py`: Saum 2 µm → Knick bei 2 µm und gekürzte Fläche stimmt; weicher Rand → kein Knick; Saum > 40 % Radius → kein Knick; Umstellen markieren → kürzen ändert gezählte Fassung, Einzelentscheidung bleibt (research.md R15)
-- [ ] T020 [P] [US2] `tests/test_labels.py`: Regel auf Messgröße → `rule_value`; Urteil getrennt; blind verdeckt Regelwert bis Abschluss; Bildqualität `unusable` blendet aus
+- [X] T020 [P] [US2] `tests/test_labels.py`: Regel auf Messgröße → `rule_value`; Urteil getrennt; blind verdeckt Regelwert bis Abschluss; Bildqualität `unusable` blendet aus
 
 ### Implementation
 
@@ -86,7 +86,7 @@ US3 Ablauf-Kette und Einstellungen (P1), US4 Erkennung nach Rangfolge (P2), US5 
 - [X] T023 [P] [US2] Helligkeit pro Kanal in `nkreview/measures/intensity.py`
 - [X] T024 [P] [US2] OD-Bausteine in `nkreview/measures/od.py` über `nkreview/measure.py` (I₀-Felder fest, Grundsatz II)
 - [X] T025 [US2] Radialprofil und Knick in `nkreview/measures/rim.py`: Profil vom Rand in 0,5 µm (1 px), Arten slope/drop/drop_width, Schwelle % pro µm, Leitplanken, gekürzte Maske; speichert stetige Werte data-model.md Object.rim; Kürzen nach data-model.md Study.rim und Object.contour_choice
-- [ ] T026 [US2] Standardwerte des Knicks am Blind-Satz prüfen: `tools/rim_check.py` zählt markierte Kerne bei 30 %/µm, 1 µm, 40 % und schreibt eine Galerie; Ergebnis in `research_notes/R1l_knick.md`; Finn prüft die Galerie, Werte in data-model.md Study.rim ggf. anpassen
+- [x] T026 [US2] Standardwerte des Knicks am Blind-Satz prüfen: `tools/rim_check.py` zählt markierte Kerne bei 30 %/µm, 1 µm, 40 % und schreibt eine Galerie; Ergebnis in `research_notes/R1l_knick.md`; Finn prüft die Galerie, Werte in data-model.md Study.rim ggf. anpassen
 - [X] T027 [US2] Regeln in `nkreview/labels.py` (data-model.md LabelGroup.rule, LabelGroup.classes, LabelGroup.applies_to, LabelGroup.excludes, LabelGroup.reasons); `nkreview/classes.py` delegiert dorthin
 - [X] T028 [US2] Export in `nkreview/export.py`: Spalten aus eingeschalteten Bausteinen (ganz und gekürzt), pro Gruppe Regelwert und Urteil und Übereinstimmung, Bildqualität mit Grund, Herkunft (App-, Studien-, Modellversion); Messwerte beim Export gerechnet
 - [X] T029 [US2] Mockup Review mit Knick (gestrichelter innerer Rand, Trim T, Profil im Inspektor, Filter „markierte Konturen“) und Bildqualität (Q, Rechtsklick, ausgegraut) hell/dunkel in `docs/mockups/knick-qualitaet.html`; Freigabe einholen
@@ -105,15 +105,15 @@ US3 Ablauf-Kette und Einstellungen (P1), US4 Erkennung nach Rangfolge (P2), US5 
 
 **Independent Test**: quickstart.md Stufe 3: Graph ↔ Stationen ohne Verlust; OD einschalten schaltet I₀ ein; Modell umstellen → Karte zeigt es sofort.
 
-- [ ] T034 [P] [US3] `tests/test_chain.py`: Abbildung Graph ↔ Stationen für `od_today`, `two_stage` und eine 0.11-Studie; Abhängigkeiten (research.md R11); abgeschaltete Station = `enabled: false`
-- [ ] T035 [US3] Abbildung ohne Qt in `nkreview/pipeline/stations.py`: `stations(study)`, `apply(study, station, values)`, `needs(study)`
-- [ ] T036 [US3] Mockup Kette und drei Stationsfenster (Bilder, Erkennung, Messen) hell/dunkel in `docs/mockups/ablauf-kette.html` (baut auf `docs/mockups/ablauf-stand.html` auf); Freigabe einholen
-- [ ] T037 [US3] Kette `nkreview/qt/chain.py` im Workflow-Panel statt `nkreview/qt/pipeline_editor.py`; Karten mit echtem Stand und Fortschritt, nach jeder Änderung neu
-- [ ] T038 [US3] Stationsfenster in `nkreview/qt/stations/` (eine Datei je Station), Inhalte aus den Seiten von `nkreview/qt/studies.py` übernommen (images, seg, i0, analysis); Warnung „betrifft n Bilder“ vor dem Speichern (001 FR-020)
-- [ ] T039 [US3] Einstellungen-Fenster auf Lokal + Studie-Allgemein reduzieren in `nkreview/qt/studies.py`; Bildordner nach lokal (research.md R12, data-model.md LocalSettings.image_dirs)
-- [ ] T040 [US3] Inspektor nur Objekt in `nkreview/qt/app.py` / `nkreview/qt/cellpanel.py`: Labels pro Gruppe, Messgrößen, gefunden von, Kern-Wahrscheinlichkeit
-- [ ] T041 [US3] ⌘K findet Stationseinstellungen (`nkreview/qt/palette.py`)
-- [ ] T042 [US3] DE-Texte, Screenshots hell/dunkel, `tests/test_workflow_panel.py` an die Kette anpassen
+- [X] T034 [P] [US3] `tests/test_chain.py`: Abbildung Graph ↔ Stationen für `od_today`, `two_stage` und eine 0.11-Studie; Abhängigkeiten (research.md R11); abgeschaltete Station = `enabled: false`
+- [X] T035 [US3] Abbildung ohne Qt in `nkreview/pipeline/stations.py`: `stations(study)`, `apply(study, station, values)`, `needs(study)`
+- [X] T036 [US3] Mockup Kette und drei Stationsfenster (Bilder, Erkennung, Messen) hell/dunkel in `docs/mockups/ablauf-kette.html` (baut auf `docs/mockups/ablauf-stand.html` auf); Freigabe einholen
+- [X] T037 [US3] Kette `nkreview/qt/chain.py` im Workflow-Panel statt `nkreview/qt/pipeline_editor.py`; Karten mit echtem Stand und Fortschritt, nach jeder Änderung neu
+- [X] T038 [US3] Stationsfenster in `nkreview/qt/stations/` (eine Datei je Station), Inhalte aus den Seiten von `nkreview/qt/studies.py` übernommen (images, seg, i0, analysis); Warnung „betrifft n Bilder“ vor dem Speichern (001 FR-020)
+- [ ] T039 [US3] Einstellungen-Fenster auf Lokal + Studie-Allgemein reduzieren in `nkreview/qt/studies.py`; Bildordner nach lokal (research.md R12, data-model.md LocalSettings.image_dirs). Stand: Ergebnis-Seiten sind aus dem Einstellungsfenster heraus (in den Stationen unter „Mehr“); Bildordner nach lokal steht noch aus
+- [X] T040 [US3] Inspektor nur Objekt in `nkreview/qt/app.py` / `nkreview/qt/cellpanel.py`: Labels pro Gruppe, Messgrößen, gefunden von, Kern-Wahrscheinlichkeit
+- [X] T041 [US3] ⌘K findet Stationseinstellungen (`nkreview/qt/palette.py`)
+- [X] T042 [US3] DE-Texte, Screenshots hell/dunkel, `tests/test_workflow_panel.py` an die Kette anpassen
 
 **Checkpoint**: Studie lässt sich vollständig über die Kette einrichten.
 
@@ -125,13 +125,20 @@ US3 Ablauf-Kette und Einstellungen (P1), US4 Erkennung nach Rangfolge (P2), US5 
 
 **Independent Test**: quickstart.md Stufe 4: ein Modell → identisch mit heute; Referenz- und Blind-Lauf ohne Verlust gefundener Kerne.
 
-- [ ] T043 [P] [US4] `tests/test_merge_rank.py`: ein Modell identisch mit heute; zwei Modelle → Kontur vom ranghöheren, data-model.md Object.found_by vollständig
-- [ ] T044 [US4] Vorschlagsgeber-Registry mit `nuclei_ft` in `nkreview/detection/proposers.py`
-- [ ] T045 [US4] Zusammenführen nach data-model.md Study.models (Rangfolge) in `nkreview/detection/merge.py`
+- [x] T043 [P] [US4] `tests/test_merge_rank.py`: ein Modell identisch mit heute; zwei Modelle → Kontur vom ranghöheren, data-model.md Object.found_by vollständig
+  - 2026-12-10: als `tests/test_rank.py`, `tests/test_segment_cache.py`; found_by in `_found_by.json`.
+- [x] T044 [US4] Vorschlagsgeber-Registry mit `nuclei_ft` in `nkreview/detection/proposers.py`
+  - 2026-12-10: Registry in `nkreview/detection/models.py` (Katalog: ft, InstanSeg, cyto3, nuclei, Cellpose-SAM, eigene Datei).
+- [x] T045 [US4] Zusammenführen nach data-model.md Study.models (Rangfolge) in `nkreview/detection/merge.py`
+  - 2026-12-10: `nkreview/detection/rank.py` auf `merge.py`; Runde 1/2 nach Übereinstimmung oder Blässe.
 - [ ] T046 [US4] Prüfmodell nur bewertend in `nkreview/detection/checker.py` und `nkreview/detection/detect.py`: Merkmale pro Modellname, Modellliste im Prüfmodell gespeichert, nicht passend → aus; data-model.md Object.probability und Object.hidden nach Study.probability (`hide_below`); alte Version `20261207-165816` nicht übernehmen (research.md R5)
-- [ ] T047 [US4] Segmentierung (`nkreview/qt/worker.py`, `nkreview/segment.py`) legt Objekte aller Modelle mit `found_by` und `probability` an, Kandidaten-Cache wie heute
+  - 2026-12-10: offen gelassen. Der Rang-Weg ruft das Prüfmodell nicht auf, verwirft nichts; kommt mit US6 (Station Wahrscheinlichkeit).
+- [x] T047 [US4] Segmentierung (`nkreview/qt/worker.py`, `nkreview/segment.py`) legt Objekte aller Modelle mit `found_by` und `probability` an, Kandidaten-Cache wie heute
+  - 2026-12-10: `segment.segment_image`, Worker; Runde 2 als Vorschläge in `_pale.json`, ältere Segmentierung bleibt lesbar, Urteile wandern mit (`objects.carry_over`, Sicherung).
 - [ ] T048 [US4] Runden nach Übereinstimmung in `nkreview/review/queue.py` (data-model.md Study.rounds `agree_min`), Sortierung nach Wahrscheinlichkeit; Rundenkopf „n ausgeblendet, zeigen“ in `nkreview/qt/review_mode.py`
-- [ ] T049 [US4] Referenzsatz `tools/benchmark.py` und `tools/blind_eval.py` laufen lassen; Zahlen in `research_notes/R1m_rangfolge.md` und im Commit (Grundsatz I); bei Verschlechterung nicht übernehmen
+  - 2026-12-10: Runden nach Übereinstimmung/Blässe in `rank.py` statt `queue.py`; Sortierung nach Wahrscheinlichkeit und „n ausgeblendet“ kommen mit US6.
+- [x] T049 [US4] Referenzsatz `tools/benchmark.py` und `tools/blind_eval.py` laufen lassen; Zahlen in `research_notes/R1m_rangfolge.md` und im Commit (Grundsatz I); bei Verschlechterung nicht übernehmen
+  - 2026-12-10: Blind-Studie in `research_notes/R1m_rangfolge.md`: nichts verloren, InstanSeg bringt nichts dazu.
 - [ ] T050 [US4] Mockup Station Erkennung mit Rangfolge und Station Kern-Wahrscheinlichkeit, falls nicht schon in T036; Freigabe; UI in `nkreview/qt/stations/`
 
 **Checkpoint**: Mehrere Modelle laufen, nichts wird still verworfen.

@@ -97,7 +97,7 @@ def draw(size: int = 1024) -> QImage:
 
 def main() -> int:
     sys.path.insert(0, str(ROOT))
-    from nkreview.qt.app import unhide_qt_plugins
+    from nkreview.qt.splash import unhide_qt_plugins
     unhide_qt_plugins()                     # macOS hides plugins inside .venv
     app = QGuiApplication.instance() or QGuiApplication(sys.argv)
     ASSETS.mkdir(exist_ok=True)

@@ -13,7 +13,8 @@ from PySide6.QtWidgets import (
     QPushButton, QStackedWidget, QTreeWidget, QTreeWidgetItem, QTreeWidgetItemIterator, QVBoxLayout, QWidget,
 )
 
-from ..segment import image_pixel_size, is_prepared
+from ..i18n import tr
+from ..segment import image_pixel_size, is_prepared, is_stale
 from ..state import Review
 from ..study import ImageInfo, Study, is_counted, objective_rule, pale_round
 
@@ -29,6 +30,9 @@ class BatchDialog(QDialog):
         p = study.settings.cellpose
         pale = pale_round(study.pipeline)
         self.seg = {str(i.path): is_prepared(i.folder, i.path, p, pale) for i in images}
+        # older segmentation with judgements: kept unless chosen by hand (they are carried over then)
+        self.keep_old = {str(i.path): is_stale(i.folder, i.path, p) and has_judgements(Review.load(i.folder, i.path))
+                         for i in images}
         self.counted = {str(i.path): is_counted(i, Review.load(i.folder, i.path), study.settings) for i in images}
         self.allowed = {str(i.path): objective_rule(study.settings, i.objective)["segment"] for i in images}
         self.pages = QStackedWidget()
@@ -92,7 +96,7 @@ class BatchDialog(QDialog):
                 for i in sorted(infos, key=lambda k: k.path.name):
                     key = str(i.path)
                     it = QTreeWidgetItem([("" if self.counted[key] else "⊘ ") + i.path.name,
-                                          "●" if self.seg[key] else "○"])
+                                          tr("older, judged") if self.keep_old[key] else "●" if self.seg[key] else "○"])
                     it.setData(0, Qt.UserRole, key)
                     if self.allowed[key]:
                         it.setFlags(it.flags() | Qt.ItemIsUserCheckable)
@@ -120,10 +124,19 @@ class BatchDialog(QDialog):
         self.tree.blockSignals(True)
         for it in self._leaves():
             key = it.data(0, Qt.UserRole)
-            on = {"default": not self.seg[key] and self.counted[key], "all": True,
+            on = {"default": not self.seg[key] and self.counted[key] and not self.keep_old[key], "all": True,
                   "unseg": not self.seg[key], "none": False,
                   "invert": it.checkState(0) != Qt.Checked}[mode]
             it.setCheckState(0, Qt.Checked if on else Qt.Unchecked)
+        self.tree.blockSignals(False)
+        self._update_count()
+
+    def preselect(self, keys: list[str]) -> None:
+        """Tick exactly these images (the main window's "Start ›")."""
+        want = set(keys)
+        self.tree.blockSignals(True)
+        for it in self._leaves():
+            it.setCheckState(0, Qt.Checked if it.data(0, Qt.UserRole) in want else Qt.Unchecked)
         self.tree.blockSignals(False)
         self._update_count()
 
@@ -189,6 +202,7 @@ class BatchDialog(QDialog):
             it = QListWidgetItem(""); self.run_list.addItem(it); self._rows[k] = it
             self._set_row(k, "wait", "waiting")
         self.worker.settings, self.worker.pale = self.study.settings, pale_round(self.study.pipeline)
+        self.worker.models, self.worker.rounds = self.study.models, self.study.rounds
         self.worker.set_queue([(by_key[k].folder, by_key[k].path) for k in todo],
                               self.study.settings.cellpose, force=force)
         if not getattr(self, "_connected", False):
@@ -256,6 +270,12 @@ class BatchDialog(QDialog):
 
     def _retry(self) -> None:
         self._start(list(self.failed), force=True)
+
+
+def has_judgements(rv: Review) -> bool:
+    """Anything a reviewer decided on this image's objects (a new segmentation would have to carry it)."""
+    return bool(rv.confirmed or rv.discarded or rv.decisions or rv.manual
+                or any((p.get("state") or "") for p in rv.proposals or []))
 
 
 def _nuclei(study: Study, info) -> int | None:

@@ -131,11 +131,60 @@ def tokenize(name: str, delimiters: list[str]) -> list[str]:
     return [re.sub("\x00(\\d+)\x00", lambda m: dates[int(m.group(1))], t) for t in parts]
 
 
-def parse_name(name: str, delimiters: list[str], roles: list[str]) -> dict:
-    """{role: value} for the meta roles; missing ones are ''. A name with a
-    different number of parts than roles is read as far as it goes."""
+def _shape(tok: str) -> str:
+    """'P2ME02R2' → 'a9a9a9', '013' → '9', a date → 'date': what kind of part this is."""
+    if iso_date(tok):
+        return "date"
+    return re.sub(r"(.)\1+", r"\1", re.sub(r"\d", "9", re.sub(r"[^\W\d_]", "a", tok)))
+
+
+def slot_values(names: list[str], delimiters: list[str], roles: list[str]) -> list[set[str]]:
+    """The values each part takes in the names that have all parts."""
+    full = [t for t in (tokenize(n, delimiters) for n in names) if len(t) == len(roles)]
+    return [{t[i] for t in full} for i in range(len(roles))]
+
+
+def align_roles(toks: list[str], roles: list[str], known: list[set[str]]) -> list[str] | str:
+    """Roles for these parts when ignored parts may be missing. 'parts' if no reading
+    fits, 'ambiguous' if two do: such a name is shown, never guessed."""
+    from itertools import combinations
+    if len(toks) == len(roles):
+        return list(roles)
+    ignored = [i for i, r in enumerate(roles) if r == ROLE_IGNORE]
+    missing = len(roles) - len(toks)
+    if missing < 0 or missing > len(ignored):
+        return "parts"
+    best, fits = -1, []
+    for skip in combinations(ignored, missing):
+        slots = [i for i in range(len(roles)) if i not in skip]
+        exact = 0
+        for i, tok in zip(slots, toks):
+            if tok in known[i]:
+                exact += 1
+            elif known[i] and _shape(tok) not in {_shape(v) for v in known[i]}:
+                break                                           # this part does not look like its slot
+        else:
+            if exact > best:
+                best, fits = exact, [slots]
+            elif exact == best:
+                fits.append(slots)
+    if not fits:
+        return "parts"
+    if len(fits) > 1:
+        return "ambiguous"
+    return [roles[i] for i in fits[0]]
+
+
+def parse_name(name: str, delimiters: list[str], roles: list[str], known: list[set[str]] | None = None) -> dict:
+    """{role: value} for the meta roles; missing ones are ''. With `known` (slot_values
+    of all names) ignored parts may be missing. A name that still does not fit is read
+    as far as it goes, as before (the Import station marks it)."""
     toks = tokenize(name, delimiters)
     out = {r: "" for r in META_ROLES}
+    if known is not None:
+        fit = align_roles(toks, roles, known)
+        if not isinstance(fit, str):
+            roles = fit
     for tok, role in zip(toks, roles):
         if role == ROLE_DATE:
             tok = iso_date(tok) or tok
@@ -322,6 +371,17 @@ def load_progress(study_file: str) -> tuple[int, int] | None:
     return (int(v[0]), int(v[1])) if v else None
 
 
+def _rounds(d: dict | None) -> dict:
+    """Round settings; files from before the Segmentation station (no "pale_grey") had an
+    agree_min of 1 that was never shown: it becomes 2."""
+    if not d:
+        return {"n": 3, "agree_min": 2, "pale_grey": 15.0}
+    d = dict(d)
+    if "pale_grey" not in d:
+        d["pale_grey"], d["agree_min"] = 15.0, 2
+    return d
+
+
 def pale_round(pipeline: dict | None) -> bool:
     """Round 2 (pale nuclei) is on unless the study's Review step says 2 rounds (T057)."""
     for n in (pipeline or {}).get("nodes", []):
@@ -363,7 +423,7 @@ class Study:
     owner: dict | None = None                         # {name, key_id, public_key}
     object_type: str = "nucleus"
     models: list = field(default_factory=list)        # [{name, version, enabled}], rank = order
-    rounds: dict = field(default_factory=lambda: {"n": 3, "agree_min": 1})
+    rounds: dict = field(default_factory=lambda: {"n": 3, "agree_min": 2, "pale_grey": 15.0})
     probability: dict = field(default_factory=lambda: {"detector": None, "hide_below": 0.0, "learn_after": 40})
     label_groups: list = field(default_factory=list)  # [] = one group from settings.class_schema
     image_quality: bool = True
@@ -399,7 +459,7 @@ class Study:
     @classmethod
     def from_dict(cls, d: dict, file: str = "") -> "Study":
         from .segment import CellposeParams
-        return cls(
+        s = cls(
             name=d.get("name", "Study"),
             folders=list(d.get("folders", [])),
             delimiters=list(d.get("delimiters", [" ", "_"])),
@@ -419,7 +479,7 @@ class Study:
             object_type=d.get("object_type") or ("nucleus" if d.get("target", TARGET_CELL) == TARGET_NUCLEUS else "cell"),
             models=list(d.get("models") or [{"name": (d.get("settings", {}).get("cellpose") or {}).get("model")
                                               or CellposeParams.model, "version": "", "enabled": True}]),
-            rounds=dict(d.get("rounds") or {"n": 3, "agree_min": 1}),
+            rounds=_rounds(d.get("rounds")),
             probability={"detector": None, "hide_below": 0.0, "learn_after": 40, **(d.get("probability") or {})},
             label_groups=list(d.get("label_groups") or []),
             image_quality=bool(d.get("image_quality", True)),
@@ -428,6 +488,13 @@ class Study:
             rim={**_rim_defaults(), **(d.get("rim") or {})},
             reviewers=list(d.get("reviewers") or []),
         )
+        s.sync_models_key()
+        return s
+
+    def sync_models_key(self) -> None:
+        """The cache identity follows the ranked model list (segment.models_key)."""
+        from .segment import models_key
+        self.settings.cellpose.models_key = models_key(self.models, self.rounds)
 
     @classmethod
     def load(cls, path: Path) -> "Study":
@@ -466,15 +533,13 @@ class Study:
     # ── images ───────────────────────────────────────────
     def images(self) -> list[ImageInfo]:
         out = []
-        for f in self.folders:
-            folder = Path(f)
-            if not folder.is_dir():
-                continue
-            for p in list_images(folder):
-                meta = parse_name(p.name, self.delimiters, self.roles)
-                if not meta[ROLE_GROUP] and meta[ROLE_PROBAND] in self.groups:
-                    meta[ROLE_GROUP] = self.groups[meta[ROLE_PROBAND]]
-                out.append(ImageInfo(p, folder.resolve(), meta))
+        found = [(Path(f), p) for f in self.folders if Path(f).is_dir() for p in list_images(Path(f))]
+        known = slot_values([p.name for _, p in found], self.delimiters, self.roles)
+        for folder, p in found:
+            meta = parse_name(p.name, self.delimiters, self.roles, known)
+            if not meta[ROLE_GROUP] and meta[ROLE_PROBAND] in self.groups:
+                meta[ROLE_GROUP] = self.groups[meta[ROLE_PROBAND]]
+            out.append(ImageInfo(p, folder.resolve(), meta))
         return out
 
     def markers(self, images: list[ImageInfo] | None = None) -> list[str]:

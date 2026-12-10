@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ODReview – Workflow (US3 mockup v2)</title>
+<style>
+:root{--bg:#F2F4F7;--panel:#FFFFFF;--canvas:#F7F8FA;--alt:#E8ECF2;--fg:#1A2233;--fg2:#5A6577;--muted:#8A93A3;--line:#E3E7EE;--acc:#2161D9;--onacc:#FFFFFF;--ok:#1B7A4D;--warn:#975E0C}
+.dark{--bg:#232C3B;--panel:#1F2837;--canvas:#1B2330;--alt:#2A3447;--fg:#E8ECF2;--fg2:#98A2B3;--muted:#6F7A8C;--line:#364152;--acc:#5B9CFF;--onacc:#1B2330;--ok:#4CC596;--warn:#F5A742}
+*{box-sizing:border-box}body{margin:0;font:13px/1.4 -apple-system,BlinkMacSystemFont,"SF Pro Text","Helvetica Neue",sans-serif;background:var(--bg);color:var(--fg)}
+.top{display:flex;align-items:center;padding:12px 20px}.top h1{font-size:14px;margin:0 auto 0 0;font-weight:600}
+.seg{display:inline-flex;background:var(--alt);border-radius:8px;padding:2px}
+.seg button{border:0;background:transparent;color:var(--fg2);font:inherit;padding:4px 12px;border-radius:6px;cursor:pointer}
+.seg button.on{background:var(--panel);color:var(--fg);font-weight:600}
+.win{margin:0 20px 20px;background:var(--panel);border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.tabs{display:flex;gap:2px;padding:8px 10px 0;background:var(--bg);border-bottom:1px solid var(--line)}
+.tabs span{padding:5px 14px;border-radius:8px 8px 0 0;color:var(--fg2)}.tabs .on{background:var(--panel);color:var(--fg);font-weight:600;border:1px solid var(--line);border-bottom:0}
+.canvas{position:relative;height:250px;overflow-x:auto;background-color:var(--canvas);
+  background-image:radial-gradient(var(--line) 1.4px,transparent 1.4px);background-size:20px 20px}
+.zoom{position:absolute;right:12px;bottom:12px;display:flex;gap:4px}
+.zoom span{width:28px;height:28px;border:1px solid var(--line);border-radius:7px;background:var(--panel);display:grid;place-items:center;color:var(--fg2)}
+.zoom .pct{width:auto;padding:0 8px;font-size:12px}
+svg.w{position:absolute;left:0;top:0;pointer-events:none}
+.node{position:absolute;top:70px;width:118px;height:96px;background:var(--panel);border:1px solid var(--line);border-radius:14px;
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;cursor:pointer;box-shadow:0 1px 2px #0000000d}
+.node:hover{border-color:var(--acc)}
+.node.sel{border:2px solid var(--acc)}
+.node.off{opacity:.45;border-style:dashed}
+.node svg{width:26px;height:26px;stroke:var(--acc);fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.node.off svg{stroke:var(--muted)}
+.node b{font-size:12.5px}
+.node i{font-style:normal;font-size:11px;color:var(--fg2);max-width:104px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.node .pr{position:absolute;left:12px;right:12px;bottom:8px;height:3px;border-radius:2px;background:var(--alt);overflow:hidden}
+.node .pr u{display:block;height:100%;background:var(--acc)}.node .pr.ok u{background:var(--ok)}
+.badge{position:absolute;top:-7px;right:-7px;width:18px;height:18px;border-radius:50%;background:var(--warn);color:var(--panel);font-size:11px;font-weight:700;display:grid;place-items:center}
+.port{position:absolute;top:44px;width:9px;height:9px;border-radius:50%;background:var(--panel);border:1.5px solid var(--muted)}
+.port.l{left:-5px}.port.r{right:-5px;background:var(--muted)}
+.under{position:absolute;top:174px;width:118px;text-align:center;font-size:11px;color:var(--muted)}
+/* station window */
+.dlg{margin:0 20px 30px;width:380px;background:var(--panel);border:1px solid var(--line);border-radius:12px;box-shadow:0 8px 30px #0002;display:inline-block;vertical-align:top}
+.dlg+.dlg{margin-left:0}
+.tb{display:flex;align-items:center;gap:7px;padding:8px 12px;border-bottom:1px solid var(--line)}
+.dot{width:11px;height:11px;border-radius:50%;background:var(--alt)}
+.dlg main{padding:14px 18px}
+.dlg h2{font-size:16px;margin:0 0 10px;display:flex;align-items:center;gap:8px}
+.sw{margin-left:auto;width:30px;height:18px;border-radius:9px;background:var(--acc);position:relative}
+.sw:after{content:"";position:absolute;right:2px;top:2px;width:14px;height:14px;border-radius:50%;background:var(--panel)}
+.row{display:flex;align-items:center;gap:9px;padding:7px 0;border-top:1px solid var(--line)}
+.cb{width:15px;height:15px;border-radius:4px;border:1.5px solid var(--line);display:grid;place-items:center;font-size:10px;flex:none}
+.cb.on{background:var(--acc);border-color:var(--acc);color:var(--onacc)}.cb.lock{background:var(--alt);border-color:var(--alt);color:var(--fg2)}
+.m{color:var(--muted);font-size:11.5px;margin-left:auto}.w2{color:var(--warn)}
+.inp{border:1px solid var(--line);border-radius:6px;padding:1px 7px;min-width:40px;text-align:right;display:inline-block}
+.rk{width:18px;height:18px;border-radius:50%;background:var(--alt);color:var(--fg2);display:grid;place-items:center;font-size:11px}
+.grip{color:var(--muted)}
+.foot{display:flex;align-items:center;gap:8px;padding:10px 18px;border-top:1px solid var(--line)}
+.foot .m{margin:0 auto 0 0;color:var(--warn)}
+.btn{border:1px solid var(--line);border-radius:7px;padding:4px 12px}.btn.p{background:var(--acc);color:var(--onacc);border-color:var(--acc)}
+</style></head><body>
+<div class="top"><h1>Workflow (US3) – mockup v2</h1>
+ <span class="seg" id="modeSeg"><button class="on" data-m="light">Light</button><button data-m="dark">Dark</button></span></div>
+
+<div class="win">
+ <div class="tabs"><span>Image</span><span class="on">Workflow</span></div>
+ <div class="canvas" id="cv">
+  <svg class="w" width="1130" height="250" id="wires"></svg>
+  <div id="nodes"></div>
+  <div class="zoom"><span>−</span><span class="pct">100 %</span><span>+</span><span>⤢</span></div>
+ </div>
+</div>
+
+<div class="dlg">
+ <div class="tb"><span class="dot"></span><span class="dot"></span><span class="dot"></span></div>
+ <main><h2>Detection<span class="sw"></span></h2>
+  <div class="row"><span class="grip">⋮⋮</span><span class="rk">1</span><span class="cb on">✓</span>ft<span class="m">DAB</span></div>
+  <div class="row"><span class="grip">⋮⋮</span><span class="rk">2</span><span class="cb on">✓</span>InstanSeg<span class="m">RGB</span></div>
+  <div class="row"><span class="grip">⋮⋮</span><span class="rk">3</span><span class="cb"></span>Cellpose nuclei<span class="m">contrast</span></div>
+  <div class="row">20×<span class="m">Ø <span class="inp">5.6</span> – <span class="inp">23.9</span> µm</span></div>
+ </main>
+ <div class="foot"><span class="m">⚠ 7 images</span><span class="btn">Cancel</span><span class="btn p">Save</span></div>
+</div>
+<div class="dlg">
+ <div class="tb"><span class="dot"></span><span class="dot"></span><span class="dot"></span></div>
+ <main><h2>Measure<span class="sw"></span></h2>
+  <div class="row"><span class="cb on">✓</span>Area</div>
+  <div class="row"><span class="cb on">✓</span>Diameter</div>
+  <div class="row"><span class="cb"></span>Shape</div>
+  <div class="row"><span class="cb on">✓</span>OD (mean)<span class="m w2">Ki-67 rule</span></div>
+  <div class="row"><span class="cb lock">✓</span>I₀ fields<span class="m w2">OD</span></div>
+  <div class="row"><span class="cb on">✓</span>Knee<span class="m"><span class="inp">30</span> %/µm</span></div>
+ </main>
+ <div class="foot"><span class="m">⚠ 7 images</span><span class="btn">Cancel</span><span class="btn p">Save</span></div>
+</div>
+
+<script>
+const ic={images:'<rect x="4" y="5" width="16" height="14" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="M5 17l5-5 4 4 2-2 3 3"/>',
+ detect:'<circle cx="9" cy="10" r="4"/><circle cx="15.5" cy="14.5" r="3.5"/>',
+ prob:'<path d="M4 18c3-9 5-12 8-12s5 3 8 12"/>',
+ review:'<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+ labels:'<path d="M4 4h8l8 8-8 8-8-8z"/><circle cx="8.5" cy="8.5" r="1.4"/>',
+ measure:'<path d="M3 17L17 3l4 4L7 21z"/><path d="M7 13l2 2M10 10l2 2M13 7l2 2"/>',
+ export:'<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>'};
+const N=[["images","Images","7 images",null],["detect","Detection","ft, InstanSeg",100],["prob","Probability","off",null,1],
+ ["review","Review","3 rounds",14],["labels","Labels","Ki-67, quality",null],["measure","Measure","Area, OD, Knee",null,0,"!"],["export","Export","3 tables",null]];
+const X=i=>28+i*158, nodes=document.getElementById('nodes'); let html='';
+N.forEach(([k,t,v,p,off,b],i)=>{html+=`<div class="node${off?' off':''}${k=='measure'?' sel':''}" style="left:${X(i)}px">
+ ${i?'<span class="port l"></span>':''}${i<6?'<span class="port r"></span>':''}${b?'<span class="badge" title="needed by the Ki-67 rule">'+b+'</span>':''}
+ <svg viewBox="0 0 24 24">${ic[k]}</svg><b>${t}</b><i>${v}</i>${p!=null?`<span class="pr${k=='review'?' ok':''}"><u style="width:${p}%"></u></span>`:''}</div>`});
+html+=`<div class="under" style="left:${X(1)}px">7 / 7</div><div class="under" style="left:${X(3)}px">1 / 7</div>`;
+nodes.innerHTML=html;
+let w='';for(let i=0;i<6;i++){const a=X(i)+118+4,b=X(i+1)-4,y=118;w+=`<path d="M${a} ${y}C${a+20} ${y} ${b-20} ${y} ${b} ${y}" stroke="var(--muted)" stroke-width="1.5" fill="none"/><path d="M${b} ${y}l-7 -4v8z" fill="var(--muted)"/>`}
+document.getElementById('wires').innerHTML=w;
+document.querySelectorAll('#modeSeg button').forEach(b=>b.onclick=()=>{document.querySelectorAll('#modeSeg button').forEach(x=>x.classList.toggle('on',x===b));document.body.classList.toggle('dark',b.dataset.m==='dark')});
+</script>
+</body></html>

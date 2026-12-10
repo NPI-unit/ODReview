@@ -11,7 +11,7 @@ from pathlib import Path
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QGuiApplication
-from PySide6.QtWidgets import (
+from PySide6.QtWidgets import (QApplication, 
     QAbstractItemView, QButtonGroup, QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QFileDialog,
     QFormLayout, QFrame, QGridLayout, QHBoxLayout, QHeaderView, QInputDialog, QLabel, QLineEdit,
     QListWidget, QListWidgetItem, QMenu, QMessageBox, QProgressBar, QPushButton, QRadioButton, QScrollArea, QSlider,
@@ -908,10 +908,6 @@ class StudyForm:
         s.i0_check, s.i0_rel_pct = self.m_check.currentData(), round(self.m_rel.value(), 2)
         s.min_cell_area, s.pos_threshold = self.m_minarea.value(), round(self.m_pos.value(), 4)
         s.od_high = round(self.m_high.value(), 3)
-        if hasattr(self, "lv_list"):
-            items = [self.lv_list.item(i) for i in range(self.lv_list.count())]
-            st.level_order = [it.data(Qt.UserRole) for it in items]
-            st.hidden_levels = [it.data(Qt.UserRole) for it in items if it.checkState() != Qt.Checked]
         if hasattr(self, "m_classify"):
             s.classify_folders = self.m_classify.isChecked()
         for obj, w in getattr(self, "_obj_w", {}).items():
@@ -1080,7 +1076,7 @@ class StudyWizard(StudyForm, QDialog):
 # File → Study Setup…; until those steps exist (T054) the pages stay, marked with their step.
 SETTINGS_PAGES = [
     ("general", "General", "Name, language, groups and classification of this study."),
-    ("sidebar", "Sidebar and Labels", "How images are grouped in the main window, per study."),
+    ("sidebar", "Sidebar", "How the image list in the main window looks, on this Mac."),
     ("templates", "Templates", "Save this study's scheme and settings for the next experiment."),
     ("display", "Appearance", "How contours look in the image. For every study, saved right away; no value changes."),
     ("images", "Images and Names", "Image folders and how file names are read."),
@@ -1310,24 +1306,49 @@ class StudySettings(StudyForm, QDialog):
 
     # ── sidebar order ──
     def _levels_box(self) -> QWidget:
+        """This Mac's sidebar for the study (spec 003 T016): saved right away, the study file untouched."""
         from ..study import LEVEL_LABELS, level_value
-        w = QWidget(); l = QVBoxLayout(w); l.setContentsMargins(0, 0, 0, 0); l.setSpacing(6)
-        l.addWidget(QLabel("Group by, in this order", objectName="tileTitle"))
-        self.lv_list = QListWidget(); self.lv_list.setDragDropMode(QAbstractItemView.InternalMove)
-        self.lv_list.setSpacing(4); self.lv_list.setFixedHeight(len(self.study.level_order) * 34 + 8)
+        from .app import FILTERS, set_sidebar_local, sidebar_local
+        v = sidebar_local(self.orig)
+        w = QWidget(); l = QVBoxLayout(w); l.setContentsMargins(0, 0, 0, 0); l.setSpacing(8)
+        l.addWidget(QLabel(tr("On this Mac, for this study"), objectName="tileTitle"))
         imgs = self.study.images()
-        for lv in self.study.level_order:
-            empty = not any(level_value(self.study, i, lv) for i in imgs)
-            it = QListWidgetItem(f"{LEVEL_LABELS[lv]}" + ("  (empty, skipped)" if empty else ""))
-            it.setData(Qt.UserRole, lv)
-            it.setFlags(it.flags() | Qt.ItemIsUserCheckable)
-            it.setCheckState(Qt.Unchecked if lv in self.study.hidden_levels else Qt.Checked)
-            self.lv_list.addItem(it)
-        self.lv_list.model().rowsMoved.connect(lambda *_: self._form_changed())
-        self.lv_list.itemChanged.connect(lambda *_: self._form_changed())
-        l.addWidget(self.lv_list)
-        l.addWidget(QLabel("Tick the levels to show, drag to reorder. Empty levels are skipped. Cell type "
-                           "followed by Marker shows as one row, e.g. Treg 5hmc.", objectName="tileSub", wordWrap=True))
+        def level_box(cur):
+            c = QComboBox(); c.addItem(tr("None"), "")
+            for lv in self.study.level_order:
+                empty = not any(level_value(self.study, i, lv) for i in imgs)
+                c.addItem(tr(LEVEL_LABELS[lv]) + (f"  ({tr('empty')})" if empty else ""), lv)
+            c.setCurrentIndex(max(0, c.findData(cur)))
+            return c
+        g = v["group_by"] + ["", ""]
+        self.sb_lv1, self.sb_lv2 = level_box(g[0]), level_box(g[1])
+        self.sb_show = QComboBox(); self.sb_show.setMaximumWidth(260)
+        for k, t in FILTERS.items():
+            self.sb_show.addItem(tr(t), k)
+        self.sb_show.setCurrentIndex(max(0, self.sb_show.findData(v["filter"])))
+        self.sb_visible = QCheckBox(tr("Show sidebar")); self.sb_visible.setChecked(v["visible"])
+        self.sb_collapsed = QCheckBox(tr("Start collapsed")); self.sb_collapsed.setChecked(v["collapsed"])
+        grp = QHBoxLayout(); grp.addWidget(self.sb_lv1); grp.addWidget(QLabel(tr("then"))); grp.addWidget(self.sb_lv2)
+        grp.addStretch(1)
+        gw = QWidget(); gw.setLayout(grp); grp.setContentsMargins(0, 0, 0, 0)
+        l.addWidget(self.sb_visible)
+        l.addWidget(self._help_form([(tr("Group by"), gw, None), (tr("Show"), self.sb_show, None)]))
+        l.addWidget(self.sb_collapsed)
+        l.addWidget(QLabel(tr("Saved on this Mac right away; other reviewers keep their own."),
+                           objectName="tileSub", wordWrap=True))
+
+        def save(*_):
+            group = [x for x in (self.sb_lv1.currentData(), self.sb_lv2.currentData()) if x]
+            set_sidebar_local(self.orig, group_by=list(dict.fromkeys(group)), filter=self.sb_show.currentData(),
+                              visible=self.sb_visible.isChecked(), collapsed=self.sb_collapsed.isChecked())
+            for top in QApplication.topLevelWidgets():
+                if hasattr(top, "apply_sidebar_local") and getattr(top, "study", None) is not None \
+                        and top.study.file == self.orig.file:
+                    top.apply_sidebar_local()
+        for c in (self.sb_lv1, self.sb_lv2, self.sb_show):
+            c.currentIndexChanged.connect(save)
+        for b in (self.sb_visible, self.sb_collapsed):
+            b.toggled.connect(save)
         return w
 
     @staticmethod
@@ -1472,6 +1493,14 @@ class StudySettings(StudyForm, QDialog):
 
     def _page_display(self, v: QVBoxLayout) -> None:
         from .app import _recall, _remember
+        from PySide6.QtWidgets import QLineEdit
+        from ..comments import whoami
+        who = QLineEdit(_recall("user_name") or whoami()[0]); who.setAccessibleName(tr("Your name"))
+        who.editingFinished.connect(lambda: _remember(user_name=who.text().strip()))
+        self._card(v, QLabel(f"<b>{tr('Your name')}</b>"), who,
+                   QLabel(tr("Shown with your comments. Filled in from your computer account; change it here."),
+                          objectName="tileSub", wordWrap=True))
+        from .app import _recall, _remember
         from PySide6.QtWidgets import QApplication
         on = _recall("fill_kept")
         fill = QCheckBox("Fill kept cells / nuclei in green"); fill.setChecked(True if on is None else bool(on))
@@ -1484,18 +1513,6 @@ class StudySettings(StudyForm, QDialog):
         row = QHBoxLayout(); row.addWidget(QLabel("Opacity:")); row.addWidget(alpha, 1); row.addWidget(pct)
         box = QWidget(); box.setLayout(row)
         self._card(v, fill, box)
-        floating = QCheckBox(tr("Allow panels to be dragged out into their own window"))
-        floating.setChecked(bool(_recall("allow_float")))
-
-        def set_floating(on: bool) -> None:
-            _remember(allow_float=on)
-            for w in QApplication.topLevelWidgets():      # the main window applies it at once
-                if hasattr(w, "docks"):
-                    w.docks.set_floating(on)
-        floating.toggled.connect(set_floating)
-        self._card(v, QLabel(f"<b>{tr('Panels')}</b>"), floating,
-                   QLabel(tr("Off: panels move and form tabs inside the main window only. "
-                             "Panels already outside come back."), objectName="caption", wordWrap=True))
 
     def _page_templates(self, v: QVBoxLayout) -> None:
         b = QPushButton("Save as template …"); b.clicked.connect(self._save_template)
@@ -1607,14 +1624,6 @@ class StudySettings(StudyForm, QDialog):
             w["min_d"].setValue(rule.get("min_d", 0.0)); w["max_d"].setValue(rule.get("max_d", 0.0))
         self._refresh_tree(); self._enter_names()
         self.g_table.setRowCount(0); self._fill_groups()
-        if hasattr(self, "lv_list"):                 # back to the saved sidebar order
-            items = {self.lv_list.item(i).data(Qt.UserRole): self.lv_list.item(i).text() for i in range(self.lv_list.count())}
-            self.lv_list.clear()
-            for lv in self.orig.level_order:
-                it = QListWidgetItem(items[lv]); it.setData(Qt.UserRole, lv)
-                it.setFlags(it.flags() | Qt.ItemIsUserCheckable)
-                it.setCheckState(Qt.Unchecked if lv in self.orig.hidden_levels else Qt.Checked)
-                self.lv_list.addItem(it)
         if hasattr(self, "m_classify"):
             self.m_classify.setChecked(self.orig.settings.classify_folders)
         self._ready = True

@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (
     QGraphicsSimpleTextItem, QGraphicsView,
 )
 
-TOOL_SELECT, TOOL_DRAW, TOOL_ROI, TOOL_I0, TOOL_NOTE = "select", "draw", "roi", "i0", "note"
+TOOL_SELECT, TOOL_DRAW, TOOL_ROI, TOOL_NOTE = "select", "draw", "roi", "note"
 # One meaning per colour; the legend under the image uses the same table.
 CONTOUR_COLORS = {"keep": "#1B7A4D", "open": "#FFFFFF", "halo": "#2B2F36", "gone": "#8A8F99",
                   "sel": "#2161D9", "warn": "#C77A12", "roi": "#2161D9", "field": "#6A4FC4",
@@ -56,7 +56,7 @@ def cell_path(mask: np.ndarray, x0: int, y0: int) -> QPainterPath:
 
 LEGEND = [("open", "counted, not confirmed yet"), ("keep", "confirmed by you"),
           ("warn", "I₀ warning – check, then confirm"), ("gone", "discarded by you"), ("sel", "selected"),
-          ("note", "has a note"), ("field", "I₀ fields 1–3 of the selected"), ("mark", "comment (tool 4)")]
+          ("note", "has a note"), ("field", "I₀ fields 1–3 of the selected"), ("mark", "comment (tool 3)")]
 
 
 def legend_icon(kind: str, fill_alpha: float = 0.0) -> QPixmap:
@@ -92,8 +92,7 @@ class ImageView(QGraphicsView):
     cellClicked = Signal(int)                 # 0 = background
     polygonDrawn = Signal(list)               # [[x, y], ...] image px
     roiDrawn = Signal(list)                   # [x0, y0, x1, y1]
-    i0Clicked = Signal(float, float)          # image px, tool "I₀-Feld setzen": click next to the fields
-    i0Moved = Signal(int, float, float)       # tool I₀: field k (0-based) dragged to x, y
+    i0Moved = Signal(int, float, float)       # Select on a shown I₀ field: field k (0-based) dragged to x, y
     menuRequested = Signal()                  # right click on the image
     noteClicked = Signal(int)                 # tool "Note": the cell clicked
     markDrawn = Signal(float, float, float)   # tool "Note" next to cells: a new comment circle x, y, r
@@ -127,10 +126,11 @@ class ImageView(QGraphicsView):
         self._field_items: list = []
         self._field_pts: list = []
         self._field_half = 0.0
-        self._field_drag, self._field_from = -1, None   # tool I₀: field being dragged, press point
+        self._field_drag, self._field_from = -1, None   # Select on a shown field: field being dragged, press point
         self.setMouseTracking(True)                       # tool I₀: open hand over a field
         self._mark_items: list = []
         self._marks: list = []
+        self._badges: list = []                         # scene points of the circles' numbers
         self._mark_start: QPointF | None = None
         self._mark_temp = None
         self.fields_visible = True
@@ -349,7 +349,7 @@ class ImageView(QGraphicsView):
         """Comment circles anywhere in the image: dashed white with a dark rim, numbered 1, 2, …"""
         for it in self._mark_items:
             self.scene().removeItem(it)
-        self._mark_items, self._marks = [], list(marks)
+        self._mark_items, self._marks, self._badges = [], list(marks), []
         rim, line = self._mark_pens()
         f = QFont(); f.setPointSize(11); f.setBold(True)
         for k, m in enumerate(marks, start=1):
@@ -359,7 +359,7 @@ class ImageView(QGraphicsView):
             badge = QGraphicsEllipseItem(-9, -9, 18, 18)
             badge.setBrush(QBrush(QColor("#FFFFFF"))); badge.setPen(QPen(QColor(self.colors["halo"]), 2))
             badge.setFlag(QGraphicsEllipseItem.ItemIgnoresTransformations)
-            badge.setPos(x + r * 0.71, y - r * 0.71)
+            badge.setPos(x + r * 0.71, y - r * 0.71); self._badges.append(badge.pos())
             num = QGraphicsSimpleTextItem(str(k), badge); num.setFont(f)
             num.setBrush(QBrush(QColor(self.colors["halo"])))
             num.setPos(-num.boundingRect().width() / 2, -num.boundingRect().height() / 2)
@@ -367,6 +367,20 @@ class ImageView(QGraphicsView):
             for it in (under, over, badge):
                 it.setZValue(6); it.setVisible(self.contours_visible)
                 self._mark_items.append(it)
+
+    def badge_point(self, k: int):
+        """Viewport px of comment circle k's number."""
+        return self.mapFromScene(self._badges[k])
+
+    def badge_at(self, p) -> int:
+        """The comment circle whose number is under viewport point p (the badge is 18 px), else -1."""
+        if not self.contours_visible:
+            return -1
+        for k in range(len(self._badges)):
+            d = self.badge_point(k) - p.toPoint()
+            if d.x() * d.x() + d.y() * d.y() <= 11 * 11:
+                return k
+        return -1
 
     def mark_at(self, x: float, y: float) -> int:
         """Index of the comment circle at x, y (the smallest one if they overlap), else -1."""
@@ -416,6 +430,16 @@ class ImageView(QGraphicsView):
 
     def mousePressEvent(self, e):
         pos = self.mapToScene(e.position().toPoint())
+        if e.button() == Qt.LeftButton and (k := self.badge_at(e.position())) >= 0:
+            self.markClicked.emit(k)                # the number opens the comments, with any tool
+            return
+        if e.button() == Qt.LeftButton and self._tool == TOOL_SELECT and self.fields_visible:
+            k = self.field_at(pos.x(), pos.y())
+            if k >= 0:                              # a shown field wins over panning; it moves on release
+                self._field_drag, self._field_from = k, pos
+                self._press_pos = e.position()
+                self.viewport().setCursor(Qt.ClosedHandCursor)
+                return
         if e.button() == Qt.MiddleButton or (e.button() == Qt.LeftButton and self._tool == TOOL_SELECT):
             self._pan = (e.position(), self._view[0], self._view[1])
             self._press_pos = e.position()
@@ -427,14 +451,6 @@ class ImageView(QGraphicsView):
             pen = QPen(QColor(self.colors["warn"]), 2); pen.setCosmetic(True)
             self._draw_item = self.scene().addPath(QPainterPath(pos), pen)
             self._draw_item.setZValue(5)
-            return
-        if e.button() == Qt.LeftButton and self._tool == TOOL_I0:
-            k = self.field_at(pos.x(), pos.y())
-            if k >= 0:                              # grab an existing field; it moves on release
-                self._field_drag, self._field_from = k, pos
-                self.viewport().setCursor(Qt.ClosedHandCursor)
-            else:
-                self.i0Clicked.emit(pos.x(), pos.y())
             return
         if e.button() == Qt.LeftButton and self._tool == TOOL_NOTE:
             cid, k = self.cell_at(pos.x(), pos.y()), self.mark_at(pos.x(), pos.y())
@@ -475,8 +491,8 @@ class ImageView(QGraphicsView):
         if self._field_drag < 0:
             return False
         self._offset_field(self._field_drag, 0, 0)
-        self._field_drag = -1
-        self.viewport().setCursor(Qt.CrossCursor)
+        self._field_drag, self._press_pos = -1, None
+        self.viewport().setCursor(Qt.OpenHandCursor)
         return True
 
     def mouseMoveEvent(self, e):
@@ -490,8 +506,6 @@ class ImageView(QGraphicsView):
             d = pos - self._field_from
             self._offset_field(self._field_drag, d.x(), d.y())
             return
-        if self._tool == TOOL_I0 and not e.buttons():
-            self.viewport().setCursor(Qt.OpenHandCursor if self.field_at(pos.x(), pos.y()) >= 0 else Qt.CrossCursor)
         if self._draw_item is not None:
             self._draw_pts.append(pos)
             path = QPainterPath(self._draw_pts[0])
@@ -516,9 +530,14 @@ class ImageView(QGraphicsView):
             k, self._field_drag = self._field_drag, -1
             pos = self.mapToScene(e.position().toPoint())
             self.viewport().setCursor(Qt.OpenHandCursor)
-            if (pos - self._field_from).manhattanLength() >= 1:
+            moved = (e.position() - self._press_pos).manhattanLength() if self._press_pos is not None else 99
+            self._press_pos = None
+            if moved >= 4:
                 self.i0Moved.emit(k, pos.x() - self._field_from.x() + self._field_pts[k][0],
                                   pos.y() - self._field_from.y() + self._field_pts[k][1])
+            else:                                   # a click without moving: an ordinary select
+                self._offset_field(k, 0, 0)
+                self.cellClicked.emit(self.cell_at(pos.x(), pos.y()))
             return
         if self._mark_temp is not None:
             c = self._mark_start

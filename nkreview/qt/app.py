@@ -20,7 +20,7 @@ from PySide6.QtGui import QColor, QKeySequence, QPalette, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QButtonGroup, QCheckBox, QComboBox, QDialog, QDoubleSpinBox,
     QFormLayout, QFrame, QGridLayout, QHBoxLayout, QHeaderView, QLabel, QMainWindow, QMenu, QMessageBox,
-    QProgressBar, QProgressDialog, QPushButton, QScrollArea, QSplitter, QStackedWidget, QTableWidget,
+    QProgressBar, QProgressDialog, QPushButton, QScrollArea, QSizePolicy, QSplitter, QStackedWidget, QTableWidget,
     QTableWidgetItem, QToolButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
@@ -30,10 +30,10 @@ from ..review import decisions as dc
 from ..review import pale
 from ..review import queue as rq
 from ..segment import (
-    METHOD_CELLPOSE, METHOD_HYBRID, METHOD_THRESHOLD, cached_cellpose, cached_contrast, cached_pale, has_cellpose_cache, image_pixel_size,
+    METHOD_CELLPOSE, METHOD_HYBRID, METHOD_THRESHOLD, cached_cellpose, cached_contrast, cached_pale, has_cellpose_cache, image_pixel_size, is_stale,
     polygon_mask,
 )
-from ..objects import CLASSIFICATION_OF, QUALITY_OF
+from ..objects import CLASSIFICATION_OF, OWNER, QUALITY_OF
 from ..state import I0_PER_IMAGE, MANUAL_ID_BASE, Review, app_support_dir, load_image, move_image
 from ..study import (
     LEVEL_OBJECTIVE, META_ROLES, ROLE_CELLTYPE, ROLE_LABELS, ROLE_MARKER, ROLE_PROBAND, TARGET_NUCLEUS, ImageInfo, Study, image_class, is_counted, pale_round, save_progress,
@@ -43,13 +43,14 @@ from .batch import mag_order
 from .cellpanel import CellPanel, Fold, chip, edit_note, state_of
 from .style import T, apply_look
 from .studies import StudyPicker, _clear_layout
-from .review_mode import DecisionPill, NucleusCard, StepBar, ToolRail, zooms
-from .view import LEGEND, TOOL_DRAW, TOOL_I0, TOOL_NOTE, TOOL_SELECT, ImageView, legend_icon
-from .docking import CENTER, LEFT, RIGHT, Docks
+from .review_mode import DecisionPill, NucleusCard, OnResize, StepBar, ToolRail, fit_head, zooms
+from .view import LEGEND, TOOL_DRAW, TOOL_NOTE, TOOL_SELECT, ImageView, legend_icon
+from .docking import CENTER, LEFT, RIGHT, Panels
 from .palette import reveal
 from ..i18n import tr
 from .worker import CellposeWorker
 from .. import sidebar_model as sb
+from ..pipeline import stations as stn
 from .sidebar import PROGRESS as sb_PROGRESS
 
 METHOD_LABELS = {METHOD_HYBRID: "Hybrid (Cellpose + OD edge)",
@@ -67,6 +68,7 @@ LIST_FILTERS = {"all": "All", "open": "Open", "warn": "⚠ I₀", "confirmed": "
 FILTERS = {"all": "All images", "open": "Open only", "hidden": "Hidden", "unsegmented": "○ Not segmented", "in_progress": "● In progress",
            "finished": "✔ Finished", "with_notes": "❝ With notes", "outdated": "⟲ Outdated"}
 OUTDATED_HINT = "Made with an older workflow: decisions kept, contours may differ."
+OLDER_SEG_HINT = "Shows the older segmentation: the study's model list has changed."
 ALL_MARKERS = ""
 SETS = ("adapt", "test")                  # reference study: tuning part, untouched test part
 SET_LEVEL = "_set"
@@ -97,6 +99,24 @@ def _recall(key: str):
         return None
 
 
+def sidebar_local(study) -> dict:
+    """This Mac's sidebar for the study: grouping, filter, shown, collapsed (spec 003 T016)."""
+    old = _recall("sidebar_filter")
+    stored = (_recall("sidebar") or {}).get(study.file or "")
+    hidden = list(study.hidden_levels)
+    if stored is None or "group_by" not in stored:      # first seed: skip levels no image fills
+        from ..study import level_value
+        imgs = study.images()
+        hidden += [lv for lv in study.level_order if not any(level_value(study, i, lv) for i in imgs)]
+    return sb.local_view(stored, study.level_order, hidden, old if old in FILTERS else "all")
+
+
+def set_sidebar_local(study, **kw) -> None:
+    allv = _recall("sidebar") or {}
+    allv[study.file or ""] = {**sidebar_local(study), **kw}
+    _remember(sidebar=allv)
+
+
 class SortItem(QTableWidgetItem):
     """Table cell that sorts by its key (numbers as numbers), not by its text."""
     def __lt__(self, other):
@@ -108,8 +128,9 @@ class SortItem(QTableWidgetItem):
 
 
 class MainWindow(QMainWindow):
-    def __init__(self, study: Study | None = None):
+    def __init__(self, study: Study | None = None, splash=None):
         super().__init__()
+        self._splash = splash                   # start picture from __main__, closed once the study is open
         self.resize(1500, 920)
         self.study: Study | None = None
         self.images: list[ImageInfo] = []
@@ -142,18 +163,28 @@ class MainWindow(QMainWindow):
 
         self._build_ui()
         self.docks.restore(_recall("layout"))
-        self.docks.set_floating(bool(_recall("allow_float")))       # default: panels stay in the window
         self._build_shortcuts()
         QTimer.singleShot(0, lambda: self._startup(study))
 
     def _startup(self, study: Study | None) -> None:
+        import time
+        from .splash import T0
+        sp, self._splash = self._splash, None
+        t = time.monotonic()
+        print(f"start: window after {t - T0:.1f} s", flush=True)
+        if sp is not None:
+            self.repaint()                      # paint the window before the study keeps the GUI thread busy
+            sp.step("study"); sp.raise_()
         if study is None:
             last = _recall("study")
             study = next((s for s in list_studies() if s.file == last), None)
+        if study is not None:
+            self.open_study(study)
+            print(f"start: study opened in {time.monotonic() - t:.1f} s", flush=True)
+        if sp is not None:
+            sp.finish(self)
         if study is None:
             self.choose_study()
-        else:
-            self.open_study(study)
 
     # ── UI ──────────────────────────────────────────────────
     def _build_ui(self) -> None:
@@ -161,12 +192,12 @@ class MainWindow(QMainWindow):
         m_file.addAction("Choose Study…", self.choose_study)
         m_file.addAction("Segmentation…", self.open_batch, QKeySequence("Ctrl+Shift+S"))
         from ..i18n import tr
-        m_file.addAction(tr("Study Setup…"), self.open_setup)
+        m_file.addAction(tr("Workflow Steps…"), self.edit_steps)
         m_file.addSeparator()
         m_file.addAction("Export…", self.export)
         from PySide6.QtGui import QAction
         a_set = QAction("Settings…", self); a_set.setMenuRole(QAction.PreferencesRole)   # macOS: in the app menu
-        a_set.setShortcut(QKeySequence.Preferences); a_set.triggered.connect(self.open_settings)
+        a_set.setShortcut(QKeySequence.Preferences); a_set.triggered.connect(self.open_settings_popover)
         m_file.addAction(a_set)
         m_view = self.m_view = self.menuBar().addMenu("View")     # panel toggles are added with the panels
         m_view.addAction("Brightness and Contrast…  (B)", self.adjust_display)
@@ -216,12 +247,13 @@ class MainWindow(QMainWindow):
         self.hidden_note.linkActivated.connect(lambda _: self._set_filter(mode="all"))
         self.hidden_note.hide()
         ll.addWidget(self.hidden_note)
-        self.b_settings = QPushButton("Settings", objectName="navItem"); self.b_settings.setToolTip("Study settings (⌘,)")
-        self.b_settings.clicked.connect(self.open_settings)
+        self.b_settings = QPushButton("Settings", objectName="navItem"); self.b_settings.setToolTip(tr("Settings (⌘,)"))
+        self.b_settings.clicked.connect(self.open_settings_popover)
 
         # centre card: header (image name, tools, view) over the image
         head_c = QFrame(objectName="cardHead"); tl = QHBoxLayout(head_c); tl.setContentsMargins(12, 8, 10, 8)
-        self.crumb = QLabel("", objectName="crumb")
+        self.crumb = QLabel("", objectName="crumb"); self._crumb_full = ""
+        self.crumb.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)    # elided to fit, never pushes
         tl.addWidget(self.crumb, 1)
         self.status = QLabel(""); self.status.setObjectName("caption")      # in the status bar
         self._icon_buttons: list[tuple[QPushButton, str]] = []
@@ -251,8 +283,12 @@ class MainWindow(QMainWindow):
         self.view.noteClicked.connect(self.edit_note)
         self.view.markDrawn.connect(self.add_mark)
         self.view.markClicked.connect(self.edit_mark)
+        from .comment_card import CommentCard
+        self.card_c = CommentCard(self.view, self._comment_send, self._comment_edit, self._comment_delete,
+                                  self._circle_delete, self._comment_closed)
+        self.view.moved.connect(self.card_c.place)
+        self._new_circle = -1               # a circle drawn just now: gone again if closed with nothing written
         self.view.polygonDrawn.connect(self.add_manual)
-        self.view.i0Clicked.connect(self.place_i0_field)
         self.view.i0Moved.connect(self.move_i0_field)
         self.view.menuRequested.connect(self._image_menu)
         self.view.proposalClicked.connect(lambda i: self.select_proposal(i))
@@ -275,7 +311,7 @@ class MainWindow(QMainWindow):
         self.rail = ToolRail({"approve": self.approve, "reject": self.reject, "unsure": self.mark_unsure,
                               "trim": self.toggle_trim,
                               "select": lambda: self.set_tool(TOOL_SELECT), "draw": lambda: self.set_tool(TOOL_DRAW),
-                              "i0": lambda: self.set_tool(TOOL_I0), "note": lambda: self.set_tool(TOOL_NOTE),
+                              "note": lambda: self.set_tool(TOOL_NOTE),
                               "delete": self.delete_key, "contrast": self.toggle_contrast, "split": self.toggle_split,
                               "fit": lambda: self.view.fit(), "undo": self.undo,
                               "outlines": lambda: self.cb_contours.toggle(), "fields": lambda: self.cb_fields.toggle()})
@@ -287,16 +323,20 @@ class MainWindow(QMainWindow):
         col = QWidget(); cl = QVBoxLayout(col); cl.setContentsMargins(0, 0, 0, 8); cl.setSpacing(0)
         outer.addWidget(col, 1)
         cl.addWidget(head_c)
-        steps_row = QFrame(objectName="cardHead"); sr = QHBoxLayout(steps_row); sr.setContentsMargins(12, 6, 12, 6)
-        self.steps = StepBar(self.set_round)
-        sr.addStretch(1); sr.addWidget(self.steps); sr.addStretch(1)
-        cl.addWidget(steps_row)
+        self.steps = StepBar(self.set_round)                # in the header: name | rounds | view
+        self.steps.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)    # never squeezed: fit_head shortens it
+        tl.insertWidget(1, self.steps)
+        OnResize(head_c, self._fit_head)
         inner = QVBoxLayout(); inner.setContentsMargins(10, 10, 10, 0)
         panes = QHBoxLayout(); panes.setSpacing(2)
         panes.addWidget(self.view, 1); panes.addWidget(self.view2, 1)
         inner.addLayout(panes, 1)
         legend = self._build_legend(); legend.hide(); inner.addWidget(legend)   # kept for its refs, not shown
         inner.addWidget(self.banner)
+        self.stale_bar = QLabel("", objectName="staleBar"); self.stale_bar.hide()
+        self.stale_bar.setTextFormat(Qt.RichText)
+        self.stale_bar.linkActivated.connect(lambda _: self.open_batch(self._stale_waiting()))
+        inner.insertWidget(0, self.stale_bar)
         from .sidebar import Toast
         self.toast = Toast(self._back_from_toast)
         inner.insertWidget(0, self.toast)
@@ -433,7 +473,7 @@ class MainWindow(QMainWindow):
         right.setMinimumWidth(400)
         self.show_tab(_recall("tab") or "cell", remember=False)
 
-        left.setMinimumWidth(200); centre.setMinimumWidth(320)
+        left.setMinimumWidth(200)          # the centre's minimum comes from its header: rounds never squeezed
         self._build_panels(left, centre, right)
         self._icon_buttons += [(self.b_settings, "settings"), (self.b_confirm, "check"),
                                (self.b_discard, "x"), (self.b_more, "more")]
@@ -446,7 +486,7 @@ class MainWindow(QMainWindow):
 
     def _build_panels(self, left: QWidget, centre: QWidget, right: QWidget) -> None:
         """Spec 002: four panels, a top bar for what always applies, a status bar."""
-        from PySide6.QtWidgets import QSizePolicy, QToolBar
+        from PySide6.QtWidgets import QToolBar
         from ..i18n import tr
         bar = QToolBar(tr("Main"), objectName="topBar")
         bar.setMovable(False); bar.setFloatable(False)
@@ -460,7 +500,9 @@ class MainWindow(QMainWindow):
         bar.addWidget(gap)
         bar.addWidget(self.b_done)
         bar.addWidget(self.b_settings)
+        self.b_right = QToolButton(objectName="paneBtn"); bar.addWidget(self.b_right)
         self.addToolBar(bar)
+        self._topbar = bar
         self.setUnifiedTitleAndToolBarOnMac(True)
 
         sb = self.statusBar()
@@ -470,14 +512,11 @@ class MainWindow(QMainWindow):
         sb.addPermanentWidget(self.zoom_label)
         self.view.moved.connect(self._show_zoom)
 
-        # Workflow: the study's editor, mounted again for every study (_mount_workflow)
-        wf = QWidget(objectName="surface"); self.wf_lay = QVBoxLayout(wf)
-        self.wf_lay.setContentsMargins(0, 0, 0, 0)
-        self.workflow = None
+        # The workflow lives in its own window (open_workflow); the main window has no tabs.
+        self.workflow_win = None
 
-        self.docks = Docks(self)
+        self.docks = Panels(self)
         self.docks.add("image", tr("Image"), centre, CENTER)
-        self.docks.add("workflow", tr("Workflow"), wf, CENTER)
         self.docks.add("images", tr("Images"), left, LEFT)
         self.docks.add("inspector", tr("Inspector"), right, RIGHT)
         self.docks.finish({LEFT: 280, CENTER: 800, RIGHT: 440})
@@ -485,12 +524,17 @@ class MainWindow(QMainWindow):
         m = self.m_view
         first = m.actions()[0] if m.actions() else None
         keys = {"images": "Ctrl+Meta+S", "inspector": "Ctrl+Meta+I"}
-        for key in ("image", "workflow", "images", "inspector"):
+        for key, btn, icon in (("images", None, "sidebar"), ("inspector", self.b_right, "panel")):
             a = self.docks.toggle_action(key)
-            if a is not None:
-                if key in keys:
-                    a.setShortcut(QKeySequence(keys[key]))
-                m.insertAction(first, a)
+            a.setShortcut(QKeySequence(keys[key]))
+            m.insertAction(first, a)
+            if btn is None:                 # the image list hides with its own button (Finn: no second one)
+                continue
+            btn.setDefaultAction(a); btn.setAutoRaise(True); btn.setToolButtonStyle(Qt.ToolButtonIconOnly)
+            tip = tr("Show or hide the image list") if key == "images" else tr("Show or hide the inspector")
+            btn.setToolTip(f"{tip}  ({QKeySequence(keys[key]).toString(QKeySequence.NativeText)})")
+            btn.setAccessibleName(tip)
+            self._icon_buttons.append((btn, icon))
         a_reset = m.addAction(tr("Reset Layout"), self.docks.reset)
         m.insertAction(first, a_reset)
         m.insertSeparator(first)
@@ -522,7 +566,8 @@ class MainWindow(QMainWindow):
             # the panel listens to triggered, not to setChecked
             self.b_hide_side.clicked.connect(lambda: side.trigger() if side.isChecked() else None)
             self.b_show_side.clicked.connect(lambda: None if side.isChecked() else side.trigger())
-            side.toggled.connect(lambda on: strip.setVisible(not on))
+            side.toggled.connect(lambda on: strip.setVisible(
+                not on and (self.study is None or sidebar_local(self.study)["visible"])))
             strip.setVisible(not side.isChecked())
         else:
             strip.hide(); self.b_hide_side.hide()
@@ -538,7 +583,8 @@ class MainWindow(QMainWindow):
         from .icons import icon
         col = QApplication.palette().color(QPalette.ButtonText).name()
         for b, name in self._icon_buttons:
-            b.setIcon(icon(name, col))
+            a = b.defaultAction() if isinstance(b, QToolButton) else None
+            (a or b).setIcon(icon(name, col))              # on the action: a toggle would clear the button's
         for b in (self.b_next_open, getattr(self, "b_strip_next", None)):
             if b is not None:
                 b.setIcon(icon("next", T()["accent_primary"]))
@@ -574,11 +620,14 @@ class MainWindow(QMainWindow):
         for kind, ic in self._legend_icons.items():
             ic.setPixmap(legend_icon(kind, alpha if (kind == "keep" and on) else 0.0))
 
+    def _fit_head(self) -> None:
+        fit_head(self.crumb, self._crumb_full, self.steps, self.crumb.width() + self.steps.width())
+
     def _build_shortcuts(self) -> None:
         keys = {
             Qt.Key_Right: lambda: self.go(+1), Qt.Key_Left: lambda: self.go(-1),
             Qt.Key_1: lambda: self.set_tool(TOOL_SELECT), Qt.Key_2: lambda: self.set_tool(TOOL_DRAW),
-            Qt.Key_3: lambda: self.set_tool(TOOL_I0), Qt.Key_4: lambda: self.set_tool(TOOL_NOTE),
+            Qt.Key_3: lambda: self.set_tool(TOOL_NOTE),
             Qt.Key_C: self.approve, Qt.Key_N: lambda: self.edit_note(self.selected),
             Qt.Key_X: self.reject, Qt.Key_Delete: self.delete_key, Qt.Key_U: self.mark_unsure,
             Qt.Key_Space: lambda: self.cb_contours.toggle(), Qt.Key_V: self.toggle_split, Qt.Key_S: self.next_nucleus, Qt.Key_G: lambda: self.set_round(3),
@@ -626,9 +675,12 @@ class MainWindow(QMainWindow):
         self.idx = -1
         _remember(study=study.file)
         self.setWindowTitle(f"ODReview {__version__} — {study.name}")
+        self.filter_mode = sidebar_local(study)["filter"]
         self._build_tree()
+        self.apply_sidebar_local(build=False)
         self.worker.stain_vectors = study.settings.stain_vectors
         self.worker.settings, self.worker.pale = study.settings, pale_round(study.pipeline)
+        self.worker.models, self.worker.rounds = study.models, study.rounds
         self.worker.set_queue([], study.settings.cellpose)   # nothing runs until File › Segmentation …
         self._update_study_button()
         self._mount_workflow()
@@ -645,6 +697,17 @@ class MainWindow(QMainWindow):
         self.b_study.setText(f"{self.study.name}   ▾")
         self.b_study.setToolTip(f"{markers}, {done}/{n} subjects done – click to switch study")
 
+    def apply_sidebar_local(self, build: bool = True) -> None:
+        """Settings › Sidebar changed (or a study opened): grouping, filter, list and strip."""
+        v = sidebar_local(self.study)
+        self.filter_mode = v["filter"] if v["filter"] in FILTERS else "all"
+        side = self.docks.toggle_action("images")
+        if side.isChecked() != (v["visible"] and not v["collapsed"]):
+            side.trigger()
+        self.side_strip.setVisible(v["visible"] and not side.isChecked())
+        if build:
+            self._build_tree()
+
     def _set_filter(self, marker: str | None = None, mode: str | None = None, mag: str | None = None) -> None:
         if mag is not None:
             self.mag_filter = mag
@@ -652,7 +715,7 @@ class MainWindow(QMainWindow):
             self.marker = marker
         if mode is not None:
             self.filter_mode = mode
-            _remember(sidebar_filter=mode)         # this computer keeps the filter (spec 003, local)
+            set_sidebar_local(self.study, filter=mode)    # this Mac keeps the filter, per study (spec 003)
         self._build_tree()
         if self.visible and self.idx not in self.visible:
             self.go_to(self.visible[0])
@@ -705,10 +768,29 @@ class MainWindow(QMainWindow):
         except Exception:                       # a broken workflow: nothing is marked
             return ""
 
-    def _is_outdated(self, rv: Review, now: str | None = None) -> bool:
-        """Made with another workflow than the study has now. Decisions stay either way."""
+    def _is_outdated(self, rv: Review, now: str | None = None, info=None) -> bool:
+        """Made with another workflow than the study has now, or segmented with another model
+        list (an older segmentation). Decisions stay either way."""
         now = self._workflow_now() if now is None else now
-        return bool(rv.workflow and now and rv.workflow != now)
+        return bool(rv.workflow and now and rv.workflow != now) or bool(
+            info is not None and is_stale(info.folder, info.path, self.study.settings.cellpose))
+
+    def _stale_waiting(self) -> list[str]:
+        """Images with an older segmentation and no judgements: they wait for File › Segmentation …"""
+        from .batch import has_judgements
+        p = self.study.settings.cellpose if self.study else None
+        if p is None or not p.models_key:
+            return []
+        return [str(i.path) for i in self.images
+                if is_stale(i.folder, i.path, p) and not has_judgements(Review.load(i.folder, i.path))]
+
+    def _update_stale_bar(self) -> None:
+        from ..i18n import tr
+        n = len(self._stale_waiting())
+        self.stale_bar.setText(tr("{n} images wait for the new segmentation.", n=n) if n != 1 else
+                               tr("1 image waits for the new segmentation."))
+        self.stale_bar.setText(self.stale_bar.text() + f'  <a href="start">{tr("Start ›")}</a>')
+        self.stale_bar.setVisible(n > 0)
 
     def _filter_state(self, i: int, now: str | None = None) -> tuple[str, bool, bool]:
         """('unsegmented' | 'in_progress' | 'finished', has a note or comment, outdated) of image i."""
@@ -716,7 +798,7 @@ class MainWindow(QMainWindow):
         info = self.images[i]
         rv = Review.load(info.folder, info.path)
         noted = bool(rv.note or rv.notes or rv.marks)
-        old = self._is_outdated(rv, now)
+        old = self._is_outdated(rv, now, info)
         if st == ST_DONE:
             return "finished", noted, old
         return ("in_progress" if st == ST_SEG else "unsegmented"), noted, old
@@ -731,8 +813,8 @@ class MainWindow(QMainWindow):
         per_marker = {m: sum(info.marker == m for info in self.images) for m in markers}
         counts = dict.fromkeys(FILTERS, 0)
         per_mag: dict = {}
-        levels = [lv for lv in self.study.level_order if lv not in self.study.hidden_levels
-                  and any(level_value(self.study, info, lv) for info in self.images)]   # skip empty levels
+        levels = [lv for lv in sidebar_local(self.study)["group_by"]
+                  if any(level_value(self.study, info, lv) for info in self.images)]   # skip empty levels
         shown = []
         now = self._workflow_now()
         self._reviewed = set()
@@ -755,6 +837,7 @@ class MainWindow(QMainWindow):
                 continue
             shown.append(i)
         self._save_progress()
+        self._update_stale_bar()
         self._build_filter_menu(per_marker, counts, per_mag)
         if self._sets():                        # reference study: adapt / test on top
             levels = [SET_LEVEL] + levels
@@ -968,6 +1051,8 @@ class MainWindow(QMainWindow):
             self.load(i)
 
     def load(self, i: int) -> None:
+        if getattr(self, "card_c", None) is not None:
+            self.card_c.hide(); self.card_c.link.hide(); self.card_c.k = -1; self._new_circle = -1
         self.idx = i
         info = self.images[i]
         self.img = load_image(info.path)
@@ -980,7 +1065,8 @@ class MainWindow(QMainWindow):
         self._set_enabled(True)
         m = info.meta
         bits = [f"{ROLE_LABELS[k].lower()}: {m[k]}" for k in META_ROLES if m.get(k)]
-        self.crumb.setText(info.path.name); self.crumb.setToolTip(", ".join(bits))
+        self._crumb_full = info.path.name
+        self.crumb.setToolTip("\n".join([info.path.name, ", ".join(bits)]).strip()); self._fit_head()
         self._recompute(fit=True)
         if not self.unsegmented and not self.review.workflow:      # first time with this workflow
             self.review.workflow = self._workflow_now()
@@ -1118,6 +1204,10 @@ class MainWindow(QMainWindow):
         if not self.unsegmented and self._is_outdated(self.review):
             from ..i18n import tr
             self.banner.setText((self.banner.text() + "  " + tr(OUTDATED_HINT)).strip())
+        info = self.images[self.idx] if 0 <= self.idx < len(self.images) else None
+        if not self.unsegmented and info is not None and is_stale(info.folder, info.path, self.study.settings.cellpose):
+            from ..i18n import tr
+            self.banner.setText((tr(OLDER_SEG_HINT) + "  " + self.banner.text()).strip())
         self._quality_banner()
         self._done_text()
 
@@ -1222,6 +1312,7 @@ class MainWindow(QMainWindow):
                              self.result.labels, self.study.settings,
                              note=self.review.notes.get(str(r["cell"]), ""),
                              knee=self._knee_of(r), blind=self._blind())
+        self.panel.show_object(self._object_lines(r))
 
     def _update_status(self) -> None:
         if not self.images:
@@ -1247,6 +1338,7 @@ class MainWindow(QMainWindow):
 
     def undo(self) -> None:
         if self.undo_stack:
+            k = self.card_c.k
             info = self.images[self.idx]
             props = self.review.proposals
             self.review = self.undo_stack.pop()
@@ -1255,6 +1347,10 @@ class MainWindow(QMainWindow):
             self.review.save(info.folder, info.path)
             self._recompute()
             self._refresh_item(self.idx)
+            if 0 <= k < len(self.review.marks):             # an open card shows the restored entry
+                self.edit_mark(k)
+            elif k >= 0:
+                self.card_c.hide(); self.card_c.link.hide(); self.card_c.k = -1
 
     def select_cell(self, cid: int) -> None:
         self.selected, self.sel_prop = cid, -1
@@ -1305,6 +1401,27 @@ class MainWindow(QMainWindow):
                 "threshold": self.study.rim["threshold_pct_per_um"], "od": v.get("od_mean"),
                 "od_trim": v.get("od_mean_trim"), "area": v.get(a), "area_trim": v.get(a + "_trim"),
                 "unit": "µm²" if ps else "px²", "trim": r["rim_trim"], "action": self.study.rim.get("action", "mark")}
+
+    def _object_lines(self, r: dict) -> list[tuple[str, str]]:
+        """Inspector (spec 003 contract ui-stations): labels per group, found by, probability."""
+        from ..export import judged
+        from ..labels import groups, rule_value
+        j = judged(self.review)
+        o = j["objects"].get(str(r["cell"])) or {}
+        blind, out = self._blind(), []
+        for g in groups(self.study):
+            if g["applies_to"] != "object":
+                continue
+            e = j["labels"].get(g["key"], {}).get(str(r["cell"])) or {}
+            mine = (e.get("by") or {}).get(OWNER)
+            rule = None if blind else rule_value(g, {"od_mean": r.get("od")})
+            parts = ([tr("rule {v}", v=rule)] if rule else []) + ([tr("you {v}", v=mine["value"])] if mine else [])
+            out.append((g["label"], ", ".join(parts) or "–"))
+        found = o.get("found_by") or (["drawn"] if r["manual"] else [self.study.settings.cellpose.model])
+        out.append((tr("Found by"), ", ".join(found)))
+        if o.get("probability") is not None:
+            out.append((tr("Probability"), f"{o['probability']:.2f}"))
+        return out
 
     def toggle_trim(self) -> None:
         """T: count the trimmed contour of a nucleus with a knee, or the whole one again."""
@@ -1427,28 +1544,66 @@ class MainWindow(QMainWindow):
             self._edit(lambda rv: [dc.decide(rv, c, pale.NUCLEUS) for c in open_])
 
     def add_mark(self, x: float, y: float, r: float) -> None:
-        """Tool 4 next to the cells: a comment circle anywhere in the image."""
+        """Tool Note next to the cells: a comment circle anywhere in the image, its card open to write."""
         if self.result is None:
             return
-        text = edit_note(self, f"Comment {len(self.review.marks) + 1}", "")
-        if text:
-            mark = {"x": round(x, 1), "y": round(y, 1), "r": round(r, 1), "text": text}
-            self._edit(lambda rv: rv.marks.append(mark))
+        mark = {"x": round(x, 1), "y": round(y, 1), "r": round(r, 1), "text": "", "thread": []}
+        self._edit(lambda rv: rv.marks.append(mark))
+        self._new_circle = len(self.review.marks) - 1
+        self.edit_mark(self._new_circle)
 
     def edit_mark(self, k: int) -> None:
-        old = self.review.marks[k]["text"]
-        text = edit_note(self, f"Comment {k + 1}", old)
-        if text is None or text == old:
-            return
-        def fn(rv: Review):
-            if text:
-                rv.marks[k] = {**rv.marks[k], "text": text}
-            else:
-                del rv.marks[k]                     # empty or Delete: the circle goes too
-        self._edit(fn)
+        """The number on a circle (any tool) or the circle (tool Note): its comments beside it."""
+        from ..comments import whoami
+        if 0 <= k < len(self.review.marks):
+            self.card_c.show_for(k, self.review.marks[k], whoami()[1])
+
+    def _me(self) -> tuple[str, str]:
+        from ..comments import whoami
+        name, uid = whoami()
+        return (_recall("user_name") or name).strip() or name, uid
+
+    def _comment_change(self, fn) -> None:
+        k = self.card_c.k
+        if 0 <= k < len(self.review.marks):
+            self._edit(lambda rv: fn(rv.marks[k]))
+            self.edit_mark(k)
+
+    def _comment_send(self, text: str) -> None:
+        from datetime import datetime
+        from .. import comments as cm
+        name, uid = self._me()
+        self._new_circle = -1
+        self._comment_change(lambda m: cm.add(m, text, name, uid, datetime.now().isoformat(timespec="seconds")))
+
+    def _comment_edit(self, i: int, text: str) -> None:
+        from datetime import datetime
+        from .. import comments as cm
+        uid = self._me()[1]
+        self._comment_change(lambda m: cm.edit(m, i, text, uid, datetime.now().isoformat(timespec="seconds")))
+
+    def _comment_delete(self, i: int) -> None:
+        """No question: ⌘Z brings it back."""
+        from .. import comments as cm
+        self._comment_change(lambda m: cm.delete(m, i))
+        self.banner.setText(tr("Comment deleted. ⌘Z brings it back."))
+
+    def _circle_delete(self) -> None:
+        k = self.card_c.k
+        self.card_c.hide(); self.card_c.link.hide(); self.card_c.k = -1
+        if 0 <= k < len(self.review.marks):
+            self._edit(lambda rv: rv.marks.pop(k))
+            self.banner.setText(tr("Circle deleted. ⌘Z brings it back."))
+
+    def _comment_closed(self, k: int) -> None:
+        from .. import comments as cm
+        if k == self._new_circle and 0 <= k < len(self.review.marks) and not cm.thread(self.review.marks[k]):
+            self.undo()                     # drawn, nothing written: as if never drawn
+        self._new_circle = -1
 
     def _fill_comments(self) -> None:
         """Notes tab: the image's note, its comment circles, the cells' notes – a click jumps there."""
+        from ..comments import all_text
         _clear_layout(self.notes_l)
         rv = self.review
         cell_notes = [(int(k), t) for k, t in rv.notes.items() if t.strip()]
@@ -1464,8 +1619,8 @@ class MainWindow(QMainWindow):
         if rv.marks:
             section("Circles in the image")
             for k, m in enumerate(rv.marks):
-                first = m["text"].splitlines()[0][:60] if m["text"] else ""
-                entry(f"{k + 1}, {first}", m["text"],
+                first = m.get("text", "").splitlines()[0][:60] if m.get("text") else ""
+                entry(f"{k + 1}, {first}", all_text(m),
                       lambda _=False, m=m: self.view.zoom_to(m["x"], m["y"], 4 * m["r"] + 80))
         if cell_notes:
             section(f"{self.panel.noun}s" if self.panel.noun == "Cell" else "Nuclei")
@@ -1484,7 +1639,7 @@ class MainWindow(QMainWindow):
             self.show_tab("cell")
 
     def edit_note(self, cid: int) -> None:
-        """N / tool 4: the remark of a cell, or of the whole image when no cell is hit."""
+        """N / tool 3: the remark of a cell, or of the whole image when no cell is hit."""
         if self.result is None:
             return
         r = self._row(cid) if cid else None
@@ -1519,29 +1674,18 @@ class MainWindow(QMainWindow):
         self._edit(fn)
 
     def _i0_target(self) -> tuple[list, str] | None:
-        """The I₀ fields tool 3 edits: the image's, or the selected cell's (None: no cell selected)."""
+        """The I₀ fields being dragged: the image's, or the selected cell's (None: no cell selected)."""
         if self._per_image():
             return [list(p) for p in (self.result.image_fields or [])], IMAGE_KEY
         r = self._row(self.selected)
         if not r:
-            QMessageBox.information(self, "I₀ field", "Select a cell first (tool 1), then set its fields.")
+            QMessageBox.information(self, "I₀ field", "Select a cell first, then drag its fields.")
             return None
         cm = self.result.cells.get(r["cell"])
         return [list(p) for p in (cm.fields if cm else [])], str(r["cell"])
 
-    def place_i0_field(self, x: float, y: float) -> None:
-        """Tool 3, click next to the fields: add one while fewer than set. Existing ones are dragged."""
-        t = self._i0_target()
-        if t is None:
-            return
-        fields, key = t
-        if len(fields) >= self.study.settings.i0_fields:
-            return
-        fields.append([round(x, 1), round(y, 1)])
-        self._edit(lambda rv: rv.i0_fields.__setitem__(key, fields))
-
     def move_i0_field(self, k: int, x: float, y: float) -> None:
-        """Tool 3: field k dragged to x, y."""
+        """Select on a shown field: field k dragged to x, y."""
         t = self._i0_target()
         if t is None or not 0 <= k < len(t[0]):
             return
@@ -1656,6 +1800,7 @@ class MainWindow(QMainWindow):
 
     def _update_strip(self) -> None:
         """The collapsed sidebar's ring and subject name follow the open image."""
+        self._refresh_chain()
         if not hasattr(self, "badge"):
             return
         g = self._group.get(self.idx, "")
@@ -1683,11 +1828,13 @@ class MainWindow(QMainWindow):
             self._save_study()
             self._recompute()
 
-    def open_batch(self) -> None:
+    def open_batch(self, preselect: list[str] | None = None) -> None:
         if self.study is None:
             return
         from .batch import BatchDialog
         dlg = BatchDialog(self, self.study, self.images, self.worker)
+        if preselect is not None:
+            dlg.preselect(preselect)
         dlg.finished.connect(lambda *_: self._build_tree())
         dlg.open()
 
@@ -1886,6 +2033,7 @@ class MainWindow(QMainWindow):
         props = self.review.proposals or []
         self.steps.steps[2].setVisible(self._pale_round())
         self.steps.set(self.round, self._round_counts())
+        self._fit_head()
         self.view.set_proposals(props if self.round >= 2 and self._pale_round() else [], self.sel_prop)
         on_prop = 0 <= self.sel_prop < len(props)
         show = not on_prop and (self.round != 3 or self._row(self.selected) is not None)
@@ -2054,77 +2202,86 @@ class MainWindow(QMainWindow):
             self.open_study(dlg.saved)
 
     def open_setup(self, step: str = "", field: str = "") -> None:
-        """The study's workflow (US6), in its panel: set up only, processing stays here.
-        step: a step type to select first (⌘K), field: a label on its page to show."""
-        if self.workflow is None:
+        """⌘K and the old menu entry: the station that holds `step` (a step type or settings page)."""
+        page_station = {"images": "images", "import": "images", "seg": "detect", "objective": "detect",
+                        "i0": "measure", "analysis": "measure", "measure": "measure"}
+        self.open_station(page_station.get(step, step if step in stn.KEYS else "detect"), field)
+
+    def open_settings_popover(self) -> None:
+        """Settings (2026-12-10): Program (the settings dialog) or Study (the workflow window)."""
+        from .settings_popover import SettingsPopover
+        pop = SettingsPopover(self, self.open_settings, self.open_workflow)
+        pop.show_under(self.b_settings)
+        self._settings_pop = pop
+
+    def open_workflow(self):
+        """The study's workflow in its own window; a second call brings it to the front."""
+        if self.study is None:
+            return None
+        if self.workflow_win is None:
+            from .workflow_window import WorkflowWindow
+            self.workflow_win = WorkflowWindow(self)
+        w = self.workflow_win
+        w.setWindowTitle(tr("Workflow: {study}", study=self.study.name))
+        self._refresh_chain()
+        w.show(); w.raise_(); w.activateWindow()
+        return w
+
+    def open_station(self, key: str, field: str = "") -> None:
+        """A station's detail view over the chain in the workflow window (spec 003 §8);
+        saving opens the study again here."""
+        w = self.open_workflow()
+        if w is None:
             return
-        self.docks.raise_("workflow")
-        ed = self.workflow
-        nid = next((n.id for n in ed.pipe.nodes if n.type == step), None)
-        if nid:
-            ed.select(nid)
-            if field:
-                QTimer.singleShot(0, lambda: reveal(ed, field))
+        from .station_window import StationView
+        old = getattr(self, "_station", None)
+        if old is not None:
+            old.close(); old.deleteLater()
+        v = self._station = w.station = StationView(w, self.study, key, self)
+        w.place(); v.show(); v.raise_(); v.setFocus()
+        v.step.connect(self.open_station)
+        v.closed.connect(lambda: (setattr(self, "_station", None), setattr(w, "station", None)))
+        v.saved_study.connect(lambda st, k=key: self._station_saved(st, k))
+        if field:
+            QTimer.singleShot(0, lambda: reveal(v, field))
 
-    # ── Workflow panel (spec 002, step 3) ───────────────────
-    def _rescue_file(self) -> Path:
-        return app_support_dir() / "workflow_draft.json"
+    def _station_saved(self, w, key: str) -> None:
+        self._station = None
+        if self.workflow_win is not None:
+            self.workflow_win.station = None
+        keep = self.images[self.idx].path if self.idx >= 0 else None
+        self.open_study(w)
+        back = next((i for i, info in enumerate(self.images) if info.path == keep), None)
+        if back is not None:
+            self.go_to(back)
+        self.banner.setText(tr("{station} saved.", station=tr(stn.LABELS[key])))
 
-    def _mount_workflow(self, sel: str | None = None) -> None:
-        """A fresh editor on the study as saved; a draft left by a crash is offered back."""
+    def edit_steps(self) -> None:
+        """The step editor of spec 002 (previews, single steps), for what the stations do not show."""
         from .pipeline_editor import PipelineEditor
-        if self.workflow is not None:
-            self.workflow.shutdown(); self.workflow.setParent(None); self.workflow.deleteLater()
-        ed = self.workflow = PipelineEditor(self, self.study, self.images, panel=True, rescue=self._rescue_file())
-        self.wf_lay.addWidget(ed)
-        ed.applied.connect(self._workflow_applied)
-        ed.discarded.connect(lambda: self._mount_workflow(self.workflow.sel))
-        if sel:
-            ed.select(sel)
-        try:
-            left = json.loads(self._rescue_file().read_text("utf-8"))
-        except (OSError, ValueError):
-            return
-        if left.get("study_file") != self.study.file:
-            return
-        if QMessageBox.question(self, tr("Workflow"), tr("The workflow has changes that were never applied "
-                                                         "(the app closed unexpectedly). Restore them?")) \
-                == QMessageBox.Yes:
-            ed.load_draft(left["snapshot"])
-            self.docks.raise_("workflow")
-        else:
-            self._rescue_file().unlink(missing_ok=True)
+        ed = PipelineEditor(self, self.study, self.images)
+        ed.exec()
+        if ed.saved_study is not None:
+            self.open_study(ed.saved_study)
 
-    def _workflow_applied(self, study) -> None:
-        sel = self.workflow.sel
-        self.open_study(study)              # new folders, objective, I₀ and edge margin apply now
-        if sel:
-            self.workflow.select(sel)
-        self.banner.setText(tr("Workflow applied."))
+    # ── Workflow panel: the chain (spec 003 §8) ─────────────
+    def _mount_workflow(self, sel: str | None = None) -> None:
+        if self.workflow_win is not None and self.study is not None:
+            self.workflow_win.setWindowTitle(tr("Workflow: {study}", study=self.study.name))
+        self._refresh_chain()
+
+    def _refresh_chain(self) -> None:
+        if self.workflow_win is None or self.study is None:
+            return
+        n = len(self.images)
+        seg = sum(has_cellpose_cache(i.folder, i.path, self.study.settings.cellpose) for i in self.images)
+        done = sum(self._side.get(i) == sb.FINISHED for i in range(n)) if hasattr(self, "_side") else 0
+        self.workflow_win.chain.refresh(self.study, {"detect": (seg, n), "review": (done, n)})
 
     def settle_workflow(self) -> bool:
-        """E8: before the study changes or the app closes, an open draft is applied or discarded.
-        False = the user chose Cancel (or Apply did not get through its checks)."""
-        ed = self.workflow
-        if ed is None or not ed.n_changes:
-            return True
-        self.docks.raise_("workflow")
-        box = QMessageBox(QMessageBox.Question, tr("Workflow"),
-                          tr("The workflow has changes that are not applied yet."), parent=self)
-        b_apply = box.addButton(tr("Apply"), QMessageBox.AcceptRole)
-        b_discard = box.addButton(tr("Discard"), QMessageBox.DestructiveRole)
-        box.addButton(tr("Cancel"), QMessageBox.RejectRole)
-        box.setDefaultButton(b_apply)
-        box.exec()
-        if box.clickedButton() is b_apply:
-            return ed.apply()               # opens the saved study, so what follows sees it
-        if box.clickedButton() is b_discard:
-            self._rescue_file().unlink(missing_ok=True)
-            ed.n_changes = 0
-            return True
-        return False
+        """The chain keeps no draft: each station window saves or cancels on its own."""
+        return True
 
-    # ── ⌘K search (spec 002, step 2) ─────────────────────────
     def open_palette(self) -> None:
         from .palette import Palette
         recent = list(_recall("palette_recent") or [])
@@ -2137,6 +2294,7 @@ class MainWindow(QMainWindow):
 
     def _palette_hits(self) -> list:
         from .palette import Hit
+        from ..comments import all_text
         hits: list = []
         seen = set()
 
@@ -2173,6 +2331,8 @@ class MainWindow(QMainWindow):
 
         from .studies import MOVES_TO, SETTINGS_PAGES, STEP_PAGE
         step_of = {page: step for step, page in STEP_PAGE.items()}
+        for key in stn.KEYS:                                  # the stations (spec 003 §8)
+            hits.append(Hit("Settings", stn.LABELS[key], lambda k=key: self.open_station(k), sub=tr("Workflow")))
         for key, title, _sub in SETTINGS_PAGES:
             where = tr("Workflow") if key in MOVES_TO else tr("Settings")
             hits.append(Hit("Settings", title, lambda k=key: self._palette_setting(k, ""), sub=where))
@@ -2196,7 +2356,7 @@ class MainWindow(QMainWindow):
             for k, m in enumerate(rv.marks):
                 if m.get("text", "").strip():
                     hits.append(Hit("Notes", first(m["text"]), lambda i=i, m=m: self._palette_note(i, mark=m),
-                                    sub=f"{name}, {tr('comment')} {k + 1}", words=[m["text"]]))
+                                    sub=f"{name}, {tr('comment')} {k + 1}", words=[all_text(m)]))
         return hits
 
     def _settings_fields(self) -> list[tuple[str, str]]:
@@ -2327,9 +2487,9 @@ class MainWindow(QMainWindow):
     def closeEvent(self, e):
         if not self.settle_workflow():
             e.ignore(); return
-        if self.workflow is not None:
-            self.workflow.shutdown()
         _remember(layout=self.docks.save())
+        if self.workflow_win is not None:
+            self.workflow_win.close()
         self.worker.shutdown()
         super().closeEvent(e)
 
@@ -2369,28 +2529,8 @@ class ExportDialog(QDialog):
         l.addLayout(row)
 
 
-def unhide_qt_plugins() -> int:
-    """macOS flags files inside dot-folders (.venv) as hidden, and Qt's plugin
-    loader skips hidden files → no 'cocoa' platform plugin. Clear the flag on
-    PySide6's own plugins. (Same fix as in ErysReview.)"""
-    if sys.platform != "darwin":
-        return 0
-    import os
-    import stat
-    import PySide6
-    n = 0
-    for f in (Path(PySide6.__file__).parent / "Qt" / "plugins").rglob("*"):
-        try:
-            st = os.lstat(f)
-            if st.st_flags & stat.UF_HIDDEN:
-                os.chflags(f, st.st_flags & ~stat.UF_HIDDEN, follow_symlinks=False)
-                n += 1
-        except OSError:
-            pass
-    return n
-
-
 def make_app(argv=None) -> QApplication:
+    from .splash import unhide_qt_plugins
     unhide_qt_plugins()
     app = QApplication.instance() or QApplication(argv or sys.argv)
     app.setStyle("Fusion")
@@ -2447,11 +2587,14 @@ def show_errors(app) -> None:
     sys.excepthook = hook
 
 
-def main() -> int:
+def main(splash=None) -> int:
+    """`splash`: the start picture __main__ showed before the slow imports."""
     log_to_file()
     app = make_app()
     show_errors(app)
     gc_on_gui_thread(app)
-    win = MainWindow()
+    if splash is not None:
+        splash.step("window")
+    win = MainWindow(splash=splash)
     win.show()
     return app.exec()

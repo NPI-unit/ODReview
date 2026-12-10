@@ -130,3 +130,99 @@ def is_counted(d: dict, oid: int) -> bool:
     """Only a final 'nucleus' counts (data-model LabelEntry.final)."""
     f = ((d.get("labels") or {}).get(EXISTS, {}).get(str(oid)) or {}).get("final")
     return bool(f and f["value"] == NUCLEUS)
+
+
+SAME = 0.5                           # IoU for "the same object" across two segmentations
+
+
+def _match(old, new) -> dict[int, int]:
+    """old id -> new id with IoU ≥ SAME (each new id taken once, best overlap first)."""
+    import numpy as np
+    both = (old > 0) & (new > 0)
+    n_old, n_new = int(old.max()) + 1, int(new.max()) + 1
+    pair, inter = np.unique(old[both].astype(np.int64) * n_new + new[both], return_counts=True)
+    a_old, a_new = np.bincount(old.ravel(), minlength=n_old), np.bincount(new.ravel(), minlength=n_new)
+    cand = sorted(((int(n) / (a_old[c // n_new] + a_new[c % n_new] - int(n)), int(c // n_new), int(c % n_new))
+                   for c, n in zip(pair, inter)), reverse=True)
+    out, used = {}, set()
+    for iou, o, n in cand:
+        if iou >= SAME and o not in out and n not in used:
+            out[o] = n; used.add(n)
+    return out
+
+
+def _says_nucleus(entry: dict | None) -> bool:
+    if not entry:
+        return False
+    f = entry.get("final")
+    if f:
+        return f["value"] == NUCLEUS
+    return any(j.get("value") == NUCLEUS for j in (entry.get("by") or {}).values())
+
+
+def carry_over(d: dict, old, new, new_props: list | None = None) -> dict:
+    """Move a review file's judgements (every reviewer's) from segmentation `old` to `new`, in place.
+    Matched (IoU ≥ 0.5): same judgement, new id. A nucleus without match stays as a drawn nucleus
+    with its old contour; anything else without match is dropped. Drawn nuclei stay as they are.
+    With `new_props` (the new round-2 proposals) the old proposal states follow them; an approved
+    one is a drawn nucleus already, so its new twin is left out."""
+    import numpy as np
+    from .review.pale import proposal
+    m = _match(old, new)
+    labels = d.setdefault("labels", {})
+    objects = d.setdefault("objects", {})
+    notes = d.get("notes") or {}
+    ids = {int(s) for g in labels.values() for s in g} | {int(s) for s in notes}
+    ids = {i for i in ids if i < MANUAL_ID_BASE}
+    nxt = max([int(k) + 1 for k, o in objects.items() if o.get("origin") == "drawn" and int(k) >= MANUAL_ID_BASE],
+              default=MANUAL_ID_BASE)       # after the last drawn one, even if the ids have a gap
+    target, n = {}, {"kept": 0, "drawn": 0, "dropped": 0, "open": 0}
+    drawn_now = []                       # masks of nuclei kept as drawn: no proposal for them again
+    for i in sorted(ids):
+        if i in m:
+            target[i] = m[i]; n["kept"] += 1
+        elif _says_nucleus(labels.get(EXISTS, {}).get(str(i))) and (old == i).any():
+            k = nxt; nxt += 1
+            objects[str(k)] = {"type": "nucleus", "origin": "drawn", "found_by": [],
+                               "contour": proposal(old == i, [], 1.0)["poly"]}
+            target[i] = k; n["drawn"] += 1; drawn_now.append(old == i)
+        else:
+            target[i] = None; n["dropped"] += 1
+
+    def move(mp: dict) -> dict:
+        out = {s: v for s, v in mp.items() if not s.isdigit() or int(s) >= MANUAL_ID_BASE}
+        for s, v in mp.items():
+            if s.isdigit() and int(s) < MANUAL_ID_BASE and target.get(int(s)) is not None:
+                out[str(target[int(s)])] = v
+        return out
+
+    for g in list(labels):
+        labels[g] = move(labels[g])
+        if not labels[g]:
+            del labels[g]
+    if notes:
+        d["notes"] = move(notes)
+    for k in [k for k, o in objects.items() if o.get("origin") != "drawn" and int(k) < MANUAL_ID_BASE]:
+        del objects[k]                   # detected objects belong to the old segmentation
+    for f in ("i0_fields", "i0_seed"):
+        if d.get(f):
+            d[f] = move(d[f])
+    if d.get("i0_auto"):
+        d["i0_auto"] = {k: v for k, v in d["i0_auto"].items() if not k.isdigit()}
+    n["open"] = sum(1 for i in range(1, int(new.max()) + 1)
+                    if (new == i).any() and str(i) not in labels.get(EXISTS, {}))
+    if new_props is not None:
+        from .segment import polygon_mask
+        shape = old.shape
+        olds = [(polygon_mask(shape, p["poly"]), p.get("state") or "") for p in d.get("proposals") or []]
+        olds += [(m_, "approved") for m_ in drawn_now]
+        kept = []
+        for p in new_props:
+            pm = polygon_mask(shape, p["poly"])
+            best = max(((np.logical_and(pm, om).sum() / max(np.logical_or(pm, om).sum(), 1), st) for om, st in olds),
+                       default=(0, ""))
+            if best[0] >= SAME and best[1] == "approved":
+                continue
+            kept.append({**p, "state": best[1] if best[0] >= SAME else ""})
+        d["proposals"] = kept
+    return n

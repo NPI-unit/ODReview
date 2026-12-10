@@ -103,7 +103,7 @@ STEPS = [
     {"id": "i0", "phase": "Processing", "t": "Background I₀", "s": "3 fields next to each cell",
      "body": "For every cell, three background fields are drawn at random in a ring around the contour, away "
              "from other cells and stained debris. Their mean is I₀. The draw is seeded, so it is "
-             "reproducible; fields can be moved by hand (tool 3) or redrawn (R). Alternatively "I₀ per image": "
+             "reproducible; fields can be dragged with Select while they are shown or redrawn (R). Alternatively "I₀ per image": "
              "one set of fields in the image's free background, ≥ 40 px from every cell, shared by all its cells "
              "(only for evenly lit images). Validity: fixed range, relative to the free background, or "
              "local – the fields of a cell must agree within ± x %, which tolerates uneven illumination "

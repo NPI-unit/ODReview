@@ -11,8 +11,9 @@ from pathlib import Path
 from PySide6.QtCore import QObject, QThread, Signal
 
 from ..segment import (CellposeParams, cached_contrast, cached_pale, cellpose_for_image, has_cellpose_cache,
-                       image_pixel_size, is_prepared, save_contrast, save_pale)
-from ..state import Review, load_image
+                       image_pixel_size, is_prepared, save_contrast, save_pale, segment_image, is_stale, cached_cellpose,
+                       cached_labels_any)
+from ..state import Review, backup_review, carry_over_review, load_image
 
 
 class CellposeWorker(QObject):
@@ -29,6 +30,7 @@ class CellposeWorker(QObject):
         self.stain_vectors: list | None = None
         self.settings = None               # the study's Settings: needed for round 2's candidates
         self.pale = False                  # the study has round 2 (pale nuclei)
+        self.models, self.rounds = [], {}   # the study's ranked models (used when params.models_key)
         self._stop = False
         self._thread = QThread()
         self.moveToThread(self._thread)
@@ -69,6 +71,18 @@ class CellposeWorker(QObject):
     # Worker thread ──────────────────────────────────────────
     def _prepare(self, folder: Path, image: Path, params: CellposeParams, force: bool, pale: bool) -> None:
         img = load_image(image)
+        if params.models_key:                         # ranked models: round 2 comes with the split
+            redo = force or is_stale(folder, image, params) or cached_cellpose(folder, image, params) is None
+            old = cached_labels_any(folder, image) if redo else None
+            if old is not None:
+                backup_review(folder, image)          # before anything is overwritten
+            new = segment_image(folder, image, img, params, self.models, self.rounds, pale,
+                                self.stain_vectors, force=redo)
+            if old is not None:                       # judgements move to the new objects
+                carry_over_review(folder, image, old, new, cached_pale(folder, image), backed_up=True)
+            if cached_contrast(folder, image) is None:
+                save_contrast(folder, image, img)
+            return
         new = force or not has_cellpose_cache(folder, image, params)
         cp = cellpose_for_image(folder, image, img, params, force=force, stain_vectors=self.stain_vectors)
         if cached_contrast(folder, image) is None:

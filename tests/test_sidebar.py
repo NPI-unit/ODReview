@@ -5,7 +5,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from nkreview.sidebar_model import FINISHED, HIDDEN, OPEN, STARTED, header, next_open, progress, short_name
+from nkreview.sidebar_model import local_view, FINISHED, HIDDEN, OPEN, STARTED, header, next_open, progress, short_name
 
 
 def test_header_combines_levels():
@@ -35,6 +35,18 @@ def test_next_open_stays_in_group_then_moves_on():
 def test_next_open_flat_list_and_unknown_current():
     st = {0: FINISHED, 1: OPEN}
     assert next_open([0, 1], -1, st, {}) == (1, False)
+
+
+def test_local_view_seeds_from_the_study_once_then_keeps_its_own():
+    v = local_view(None, ["subject", "day", "marker"], ["marker"], "open")
+    assert v == {"group_by": ["subject", "day"], "filter": "open", "visible": True, "collapsed": False}
+    v = local_view(None, ["a", "b", "c"], [], "all")
+    assert v["group_by"] == ["a", "b"], "two levels at most"
+    mine = {"group_by": ["day"], "filter": "conflicts", "visible": False, "collapsed": True}
+    assert local_view(mine, ["subject", "day"], [], "all") == mine, "the Mac's own choice wins"
+    assert local_view({"group_by": ["gone", "day"]}, ["subject", "day"], [], "all")["group_by"] == ["day"], \
+        "a level the study no longer has is dropped"
+    assert local_view({"group_by": []}, ["subject"], [], "all")["group_by"] == [], "no grouping stays flat"
 
 
 def test_progress_ignores_hidden():
