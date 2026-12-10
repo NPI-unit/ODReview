@@ -1,0 +1,7 @@
+{
+  "database": "dolt",
+  "backend": "dolt",
+  "dolt_mode": "embedded",
+  "dolt_database": "NKReview",
+  "project_id": "a992413f-8f9e-4760-8557-95462ca78000"
+}

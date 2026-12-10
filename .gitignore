@@ -69,3 +69,10 @@ tests/_out/
 # packages + Cellpose model kept for offline installs (install.command)
 vendor/
 install.log
+
+# Beads / Dolt files (added by bd init)
+.dolt/
+*.db
+.beads-credential-key
+.beads/proxieddb/
+*.gate.lock*
