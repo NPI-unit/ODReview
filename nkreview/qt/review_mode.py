@@ -32,7 +32,6 @@ RAIL = (("Decide", (("approve", "check", "Approve", "C", "railApprove", False),
                   ("split", "panel", "Split", "V", "", True),
                   ("fit", "fit", "Fit", "F", "", False))))
 TOOLS = ("select", "draw", "note")
-ZOOM = 148
 
 
 class Job(QThread):
@@ -171,21 +170,8 @@ class NucleusCard(QFrame):
         lay.addWidget(self.bar)
         self.pages = QStackedWidget()
         self.pages.currentChanged.connect(self._fit_page)          # as tall as the page shown, not the tallest
-        # page 0: the nucleus up close
-        w = QWidget(); g = QGridLayout(w); g.setContentsMargins(0, 0, 0, 0); g.setHorizontalSpacing(10); g.setVerticalSpacing(2)
-        self.z_orig, self.z_con = QLabel(objectName="zoom"), QLabel(objectName="zoom")
-        for c, (z, cap) in enumerate(((self.z_orig, "Original"), (self.z_con, "Enhanced contrast"))):
-            z.setFixedSize(ZOOM, ZOOM); z.setAlignment(Qt.AlignCenter)
-            g.addWidget(z, 0, c); g.addWidget(QLabel(cap, objectName="caption"), 1, c)
-        nav = QHBoxLayout(); nav.setSpacing(8)
-        self.b_back = QPushButton("‹ Back"); self.b_back.setProperty("class", "big"); self.b_back.clicked.connect(on_back)
-        self.b_next = QPushButton("Next nucleus  (S)"); self.b_next.setProperty("class", "big primary")
-        self.b_next.clicked.connect(on_next)
-        for b in (self.b_back, self.b_next):
-            b.setFocusPolicy(Qt.NoFocus)
-        nav.addWidget(self.b_back, 1); nav.addWidget(self.b_next, 2)
-        g.addLayout(nav, 2, 0, 1, 2)
-        self.pages.addWidget(w)
+        # page 0: one nucleus, title only (no zooms, no back / next: keys and the picture do that)
+        self.pages.addWidget(QWidget())
         # page 1: a message (searching, nothing left)
         self.msg = QLabel("", wordWrap=True); self.msg.setAlignment(Qt.AlignLeft | Qt.AlignTop)
         self.pages.addWidget(self.msg)
@@ -209,10 +195,9 @@ class NucleusCard(QFrame):
         self.title.setText(title); self.source.setText(source)
         self.bar.setRange(0, max(total, 1)); self.bar.setValue(done); self.bar.setVisible(total > 0)
 
-    def show_nucleus(self, title: str, source: str, done: int, total: int, orig: QPixmap, con: QPixmap) -> None:
+    def show_nucleus(self, title: str, source: str, done: int, total: int) -> None:
         self.show()
         self._head(title, source, done, total)
-        self.z_orig.setPixmap(orig); self.z_con.setPixmap(con)
         self.pages.setCurrentIndex(0)
 
     def show_message(self, title: str, text: str, done: int = 0, total: int = 0) -> None:
@@ -229,28 +214,3 @@ class NucleusCard(QFrame):
         self.pages.setCurrentIndex(2)
         self.setVisible(not self.b_unsure.isHidden())
 
-def zooms(img: np.ndarray, mask: np.ndarray, contrast: np.ndarray | None) -> tuple[QPixmap, QPixmap]:
-    """The nucleus up close, original and enhanced, its outline drawn in the accent colour.
-    Without the enhanced image of the whole picture, only the surroundings are enhanced."""
-    from scipy import ndimage as ndi
-    ys, xs = np.nonzero(mask)
-    H, W = mask.shape
-    side = int(max(64, 2.6 * max(np.ptp(ys) + 1, np.ptp(xs) + 1)))
-    cy, cx = int(ys.mean()), int(xs.mean())
-    y0, x0 = max(0, min(cy - side // 2, H - side)), max(0, min(cx - side // 2, W - side))
-    y1, x1 = min(H, y0 + side), min(W, x0 + side)
-    if contrast is None:
-        from ..detection.contrast import contrast_rgb
-        m = 120                                    # room for the local background estimate
-        Y0, X0, Y1, X1 = max(0, y0 - m), max(0, x0 - m), min(H, y1 + m), min(W, x1 + m)
-        con = contrast_rgb(img[Y0:Y1, X0:X1].astype(np.uint8), denoise=False)[y0 - Y0:y1 - Y0, x0 - X0:x1 - X0]
-    else:
-        con = contrast[y0:y1, x0:x1]
-    m = mask[y0:y1, x0:x1]
-    edge = ndi.binary_dilation(m & ~ndi.binary_erosion(m), iterations=max(1, side // 90))
-    col = [int(T()["accent_primary"][i:i + 2], 16) for i in (1, 3, 5)]
-    out = []
-    for a in (img[y0:y1, x0:x1].astype(np.uint8), con):
-        a = a.copy(); a[edge] = col
-        out.append(QPixmap.fromImage(to_qimage(a)).scaled(ZOOM, ZOOM, Qt.KeepAspectRatio, Qt.SmoothTransformation))
-    return out[0], out[1]

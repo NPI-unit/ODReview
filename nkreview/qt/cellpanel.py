@@ -152,22 +152,22 @@ class Profile(QWidget):
     def paintEvent(self, _):
         p = QPainter(self); p.setRenderHint(QPainter.Antialiasing)
         fg = self.palette().text().color(); mid = self.palette().mid().color()
-        L, R, T, B = 8, 8, 14, 18
-        W, H = self.width() - L - R, self.height() - T - B
+        L, R, mt, B = 8, 8, 14, 18
+        W, H = self.width() - L - R, self.height() - mt - B
         if self._seam > 0:
             shade = QColor(T()["accent_warn"]); shade.setAlphaF(0.18)
-            p.fillRect(QRectF(L + W * (1 - self._seam), T, W * self._seam, H), shade)
-        p.setPen(QPen(mid, 1)); p.drawLine(L, T + H, L + W, T + H)
+            p.fillRect(QRectF(L + W * (1 - self._seam), mt, W * self._seam, H), shade)
+        p.setPen(QPen(mid, 1)); p.drawLine(L, mt + H, L + W, mt + H)
         f = p.font(); f.setPointSizeF(f.pointSizeF() * 0.8); p.setFont(f)
         p.setPen(fg)
-        p.drawText(QRectF(L, T + H + 2, 80, 14), Qt.AlignLeft, "centre")
-        p.drawText(QRectF(L + W - 80, T + H + 2, 80, 14), Qt.AlignRight, "membrane")
+        p.drawText(QRectF(L, mt + H + 2, 80, 14), Qt.AlignLeft, "centre")
+        p.drawText(QRectF(L + W - 80, mt + H + 2, 80, 14), Qt.AlignRight, "membrane")
         vals = [v for v in self._v if v is not None]
         if not vals:
             return
         top = max(max(vals) * 1.15, 0.05)
         n = len(self._v)
-        pts = [QPointF(L + i * W / max(n - 1, 1), T + H - (v / top) * H)
+        pts = [QPointF(L + i * W / max(n - 1, 1), mt + H - (v / top) * H)
                for i, v in enumerate(self._v) if v is not None]
         accent = QColor("#2161D9")
         p.setPen(QPen(accent, 2)); p.drawPolyline(QPolygonF(pts))

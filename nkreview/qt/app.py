@@ -43,7 +43,7 @@ from .batch import mag_order
 from .cellpanel import CellPanel, Fold, chip, edit_note, state_of
 from .style import T, apply_look
 from .studies import StudyPicker, _clear_layout
-from .review_mode import DecisionPill, NucleusCard, OnResize, ToolRail, fit_head, zooms
+from .review_mode import DecisionPill, NucleusCard, OnResize, ToolRail, fit_head
 from .view import LEGEND, TOOL_DRAW, TOOL_NOTE, TOOL_SELECT, ImageView, legend_icon
 from .docking import CENTER, LEFT, RIGHT, Panels
 from .palette import reveal
@@ -1910,8 +1910,6 @@ class MainWindow(QMainWindow):
         on_prop = 0 <= self.sel_prop < len(props)
         show = not on_prop and (self.round != 3 or self._row(self.selected) is not None)
         self.panel.setVisible(show)
-        shape = self.result.labels.shape
-        contrast = self._contrast[1] if getattr(self, "_contrast", (None,))[0] == self.images[self.idx].path else None
         state = {pale.NUCLEUS: "approved", dc.NOT_NUCLEUS: "rejected", dc.UNSURE: "unsure"}
         self._sel_box = None                      # the current nucleus in image px, for the pill
         if on_prop:
@@ -1933,7 +1931,7 @@ class MainWindow(QMainWindow):
                 src = ", ".join(SOURCES.get(k, k) for k in d.get("src", []))
                 self.card.show_nucleus(f"Pale candidate {self.sel_prop + 1} of {len(props)}",
                                        f"{state.get(d['state'], d['state']) or 'open'}, checker {d.get('p', 0):.2f}",
-                                       done, total, *zooms(self.img, polygon_mask(shape, d["poly"]), contrast))
+                                       done, total)
                 self.card.source.setToolTip(f"Found by {src}")
             elif self.review.proposals is None:
                 self.card.show_message("Pale nuclei", "Not searched yet for this image: File › Segmentation … "
@@ -1952,7 +1950,7 @@ class MainWindow(QMainWindow):
                 self.card.show_nucleus(title, state.get(dc.value(self.review, cid))
                                        or ("approved" if cid in self.review.confirmed else
                                            "rejected" if cid in self.review.discarded else "open"),
-                                       done, total, *zooms(self.img, self.result.labels == cid, contrast))
+                                       done, total)
             elif not ids:
                 self.card.show_message("Stained nuclei", "No nucleus found here yet.")
             else:

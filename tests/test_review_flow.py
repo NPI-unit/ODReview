@@ -90,6 +90,15 @@ def test_a_drawn_nucleus_has_no_title():
     from nkreview.qt import app as A
     assert "Drawn nucleus" not in open(A.__file__, encoding="utf-8").read()
 
+def test_card_has_no_zoomed_nucleus_images():
+    w = _window(); w.select_cell(1); _settle(0.2)
+    from PySide6.QtWidgets import QLabel
+    assert not w.card.findChildren(QLabel, "zoom")
+    from PySide6.QtWidgets import QPushButton
+    assert not any(b.isVisibleTo(w.card) for b in w.card.findChildren(QPushButton)), "no back / next"
+    w.close()
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

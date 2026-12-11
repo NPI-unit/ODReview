@@ -184,7 +184,7 @@ class _StudyCard(QFrame):
                            objectName="caption"))
         if st.folders:
             more = tr(" + {n} more", n=len(st.folders) - 1) if len(st.folders) > 1 else ""
-            folder = QLabel(f"📂 {Path(st.folders[0]).name}{more}", objectName="caption")
+            folder = QLabel(f"{Path(st.folders[0]).name}{more}", objectName="caption")
             folder.setToolTip("\n".join(st.folders))
         else:
             folder = QLabel(tr("no folder"), objectName="caption")

@@ -95,6 +95,13 @@ def test_no_hint_for_a_field_on_a_body():
     assert not shown(p, p.i0_warn)
 
 
+def test_profile_with_a_knee_paints():
+    """Crash 2026-12-11: a local T (top margin) hid the theme function T() in paintEvent."""
+    p = CellPanel(); p.configure(["od_mean"], [])
+    p.prof.set_data([0.3, 0.3, 0.2, 0.1, 0.05], seam=0.3); p.prof.resize(200, 140)
+    p.prof.grab()
+
+
 # ── in the main window ──────────────────────────────────────
 def _settle(sec=1.0):
     import time
