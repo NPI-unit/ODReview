@@ -577,6 +577,21 @@ DE = {
         "Wo die Bilder dieser Studie auf diesem Mac liegen. Jeder Gutachter zeigt auf seine eigene Kopie.",
     "Name, conditions and templates of this study.":
         "Name, Bedingungen und Vorlagen dieser Studie.",
+    "No nucleus selected": "Kein Kern gewählt",
+    "OD map": "OD-Karte",
+    "Radial profile": "Radialprofil",
+    "Pale seam {w} µm": "Blasser Saum {w} µm",
+    "⚠ No background found": "⚠ Kein Hintergrund gefunden",
+    "⚠ I₀ outside the range": "⚠ I₀ außerhalb des Bereichs",
+    "Note…": "Notiz…",
+    "New I₀ Fields": "Neue I₀-Felder",
+    "New image I₀ fields": "Neue I₀-Felder des Bildes",
+    "Delete Drawn Contour": "Gezeichnete Kontur löschen",
+    "counted, open": "gezählt, offen",
+    "confirmed": "bestätigt",
+    "I₀ warning, open": "I₀-Warnung, offen",
+    "excluded": "ausgeschlossen",
+    "discarded": "verworfen",
 }
 
 TABLES = {"de": DE}

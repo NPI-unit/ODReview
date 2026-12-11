@@ -353,15 +353,6 @@ class MainWindow(QMainWindow):
         hv.addWidget(self.progress)
         self.summary = QLabel(""); self.summary.setWordWrap(True)
         hv.addWidget(self.summary)
-        tabw = QFrame(objectName="segment"); tl2 = QHBoxLayout(tabw)
-        tl2.setContentsMargins(0, 0, 0, 0); tl2.setSpacing(0)
-        self.tab_group = QButtonGroup(self); self.tabs: dict[str, QPushButton] = {}
-        for i, (key, text) in enumerate((("cell", "Cell"), ("list", "List"), ("notes", "Notes"))):
-            b = QPushButton(text); b.setCheckable(True); self._icon_buttons.append((b, key))
-            b.setProperty("first", i == 0); b.setProperty("last", i == 2)
-            b.clicked.connect(lambda _=False, k=key: self.show_tab(k))
-            self.tab_group.addButton(b); tl2.addWidget(b, 1); self.tabs[key] = b
-        hv.addWidget(tabw)
         rv.addWidget(head)
 
         def page() -> tuple[QScrollArea, QVBoxLayout]:
@@ -369,70 +360,23 @@ class MainWindow(QMainWindow):
             sc = QScrollArea(); sc.setWidgetResizable(True); sc.setWidget(w); sc.setFrameShape(QFrame.NoFrame)
             return sc, lay
 
-        self.pages = QStackedWidget()
-        # Cell: result and why, its buttons, then details
+        # one column for the selected nucleus (spec 2026-12-11): no tabs, no list, no notes page
         sc, lay = page()
-        self.panel = CellPanel(more_open=bool(_recall("more_open")), on_more=lambda on: _remember(more_open=on),
-                               dist_open=_recall("dist_open") is not False, on_dist=lambda on: _remember(dist_open=on),
-                               i0_open=_recall("i0_open") is not False, on_i0=lambda on: _remember(i0_open=on))
+        self.panel = CellPanel()
+        self.panel.picked.connect(self.set_object_label)
+        self.panel.trim.connect(self.toggle_trim)
         self.card = NucleusCard(self.back_nucleus, self.next_nucleus, self.next_unsure)
         lay.addWidget(self.card)
-        lay.addWidget(self.panel.head)
         acts = QGridLayout(); acts.setSpacing(8)
         self.b_confirm = QPushButton("Confirm (C)"); self.b_confirm.clicked.connect(self.approve)
         self.b_confirm.setToolTip("Confirm this counted cell and jump to the next open one. C again undoes it.")
         self.b_confirm.setProperty("class", "confirm")
         self.b_discard = QPushButton("Discard (X)"); self.b_discard.clicked.connect(self.reject)
-        self.b_note = QPushButton("Note (N)"); self.b_note.clicked.connect(lambda: self.edit_note(self.selected))
-        self.b_redraw = QPushButton("New I₀ Fields (R)"); self.b_redraw.clicked.connect(self.redraw_fields)
-        self.b_delete = QPushButton("Delete Drawn Contour"); self.b_delete.clicked.connect(self.delete_manual)
-        acts.addWidget(self.b_confirm, 0, 0); acts.addWidget(self.b_discard, 0, 1)
         self.b_confirm.hide(); self.b_discard.hide()        # on the rail and the pill now
-        acts.addWidget(self.b_note, 1, 0); acts.addWidget(self.b_redraw, 1, 1)
-        acts.addWidget(self.b_delete, 2, 0, 1, 2)
         acts.setColumnStretch(0, 7); acts.setColumnStretch(1, 5)
         lay.addLayout(acts)
-        lay.addWidget(self.panel.details); lay.addStretch(1)
-        self.pages.addWidget(sc)
-        # List: filter chips, sortable table
-        sc, lay = page()
-        self.list_filter = "all"; self.list_chips: dict[str, QPushButton] = {}
-        rows_ = [QHBoxLayout(), QHBoxLayout()]          # two rows: six chips do not fit the inspector
-        for n, key in enumerate(LIST_FILTERS):
-            b = QPushButton(); b.setCheckable(True); b.setProperty("class", "chip")
-            b.clicked.connect(lambda _=False, k=key: self._set_list_filter(k))
-            rows_[n >= 4].addWidget(b); self.list_chips[key] = b
-        for crow in rows_:
-            crow.setSpacing(6); crow.addStretch(1); lay.addLayout(crow)
-        self.table = QTableWidget(0, len(COLUMNS))
-        self.table.setHorizontalHeaderLabels([c[1] for c in COLUMNS])
-        self.table.verticalHeader().setVisible(False)
-        self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
-        self.table.setSelectionMode(QAbstractItemView.SingleSelection)
-        self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
-        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
-        self.table.horizontalHeader().setStretchLastSection(True)
-        self.table.setFocusPolicy(Qt.NoFocus)
-        self.table.setMinimumHeight(420)
-        self.table.itemSelectionChanged.connect(self._table_selection)
-        lay.addWidget(self.table, 1)
-        lay.addWidget(QLabel("Click a row: select it and zoom to it. Click a column head to sort.", objectName="caption"))
-        self.pages.addWidget(sc)
-        # Notes: the image's note, its comment circles, the cells' notes
-        sc, lay = page()
-        self.notes_box = QWidget(); self.notes_l = QVBoxLayout(self.notes_box)
-        self.notes_l.setContentsMargins(0, 0, 0, 0); self.notes_l.setSpacing(8)
-        lay.addWidget(self.notes_box)
-        nrow = QHBoxLayout()
-        b_in = QPushButton("+ Image Note"); b_in.clicked.connect(lambda: self.edit_note(0))
-        b_circ = QPushButton("◯ Draw Circle (4)"); b_circ.clicked.connect(lambda: self.set_tool(TOOL_NOTE))
-        nrow.addWidget(b_in); nrow.addWidget(b_circ)
-        lay.addLayout(nrow)
-        lay.addWidget(QLabel("Click an entry to jump to it. Notes stay in the review file and are not exported.",
-                             objectName="caption", wordWrap=True))
-        lay.addStretch(1)
-        self.pages.addWidget(sc)
-        rv.addWidget(self.pages, 1)
+        lay.addWidget(self.panel); lay.addStretch(1)
+        rv.addWidget(sc, 1)
 
         foot = QFrame(objectName="paneFoot"); fv = QVBoxLayout(foot)
         fv.setContentsMargins(14, 10, 14, 12); fv.setSpacing(8)
@@ -468,7 +412,6 @@ class MainWindow(QMainWindow):
         form.addRow("OD threshold:", self.thr_spin)
         form.addRow("", self.cb_only_this)
         right.setMinimumWidth(400)
-        self.show_tab(_recall("tab") or "cell", remember=False)
 
         left.setMinimumWidth(200)          # the centre's minimum comes from its header: rounds never squeezed
         self._build_panels(left, centre, right)
@@ -477,7 +420,7 @@ class MainWindow(QMainWindow):
         self.b_more.setText("")
         self._paint_icons()
         self._set_enabled(False)
-        self.panel.show_cell(None)
+        self.panel.show_cell(None, {})
         if _recall("split"):
             self.toggle_split()
 
@@ -644,8 +587,7 @@ class MainWindow(QMainWindow):
 
     def _set_enabled(self, on: bool) -> None:
         for w in (self.method_combo, self.thr_spin, self.cb_only_this, self.b_more,
-                  self.b_discard, self.b_redraw, self.b_delete, self.b_done, self.b_confirm,
-                  self.b_confirm_all, self.b_note, self.rail):
+                  self.b_discard, self.b_done, self.b_confirm, self.b_confirm_all, self.rail):
             w.setEnabled(on)
 
     # ── study ───────────────────────────────────────────────
@@ -663,8 +605,9 @@ class MainWindow(QMainWindow):
 
     def open_study(self, study: Study) -> None:
         self.study = study
-        self.panel.noun = "Nucleus" if study.target == TARGET_NUCLEUS else "Cell"
-        self.tabs["cell"].setText(self.panel.noun)
+        self.noun = "Nucleus" if study.target == TARGET_NUCLEUS else "Cell"
+        self.panel.configure(study.measures, [g for g in study.label_groups if g.get("applies_to") == "object"])
+        self._label_keys()
         self._legend_field.setText("I₀ fields 1–3 of this image" if study.settings.i0_scope == I0_PER_IMAGE
                                    else "I₀ fields 1–3 of the selected")
         self.images = study.images()
@@ -1097,7 +1040,6 @@ class MainWindow(QMainWindow):
         self._render_base(fit)
         self.view.set_cells(self.result.labels, self.result.rows, self.selected)
         self.view.set_marks(self.review.marks)
-        self._fill_comments()
         self._draw_fields()
         self._sync_controls()
         self._fill_table()
@@ -1221,70 +1163,6 @@ class MainWindow(QMainWindow):
         self.progress.setRange(0, max(todo, 1)); self.progress.setValue(n["confirmed"])
         self.summary.setText("  ".join(chip(f"{n[k]} {label[k]}", k) for k in n if n[k]))
         self.b_confirm_all.setEnabled(n["kept"] > 0)
-        self.tabs["list"].setText(f"List {len(rows)}")
-        counts = {"all": len(rows), "open": n["kept"], "warn": n["warn"], "confirmed": n["confirmed"],
-                  "discarded": n["discarded"], "marked": sum(bool(r.get("rim_marked")) for r in rows)}
-        for key, b in self.list_chips.items():
-            b.setText(f"{tr(LIST_FILTERS[key])} {counts[key]}"); b.setChecked(key == self.list_filter)
-            b.setVisible(key != "marked" or counts[key] > 0 or self.list_filter == key)
-        blind = self._blind()
-        self.table.blockSignals(True)
-        self.table.setSortingEnabled(False)
-        self.table.setRowCount(len(rows))
-        t = T()
-        colors = {"discarded": QColor(t["fg_muted"]), "excluded": QColor(t["accent_warn"]),
-                  "warn": QColor(t["accent_warn"]), "confirmed": QColor(t["state_finished"])}
-        shown = {"open": "kept"}
-        for i, r in enumerate(rows):
-            hint = []
-            if r["manual"]: hint.append("drawn")
-            if r["edge_cell"]: hint.append("image edge")
-            if r["debris_suspect"]: hint.append("Debris?")
-            if r.get("positive") is not None: hint.append("pos" if r["positive"] else "neg")
-            if r["reason"] and r["status"] != "discarded": hint.append(r["reason"])
-            if r.get("has_note"): hint.insert(0, "❝")
-            if r.get("rim_marked"):
-                hint.append(tr("knee, trimmed") if r.get("rim_trim") else tr("knee"))
-            state = state_of(r)
-            vals = {**r, "note": ", ".join(hint), "status": {"kept": "open", "warn": "I₀ warning"}.get(state, state)}
-            for c, (key, _) in enumerate(COLUMNS):
-                v = vals[key]
-                if v is None or (blind and key == "od"):
-                    text = "–"
-                elif key == "od":
-                    text = f"{v:.4f}"
-                elif key == "i0":
-                    text = f"{v:.1f}"
-                else:
-                    text = str(v)
-                it = SortItem(text)
-                it.setData(Qt.UserRole, r["cell"])
-                it.setData(Qt.UserRole + 1, v if isinstance(v, (int, float)) else text)
-                if state in colors:
-                    it.setForeground(colors[state])
-                self.table.setItem(i, c, it)
-        self.table.setSortingEnabled(True)
-        want = shown.get(self.list_filter, self.list_filter)
-        self.table.clearSelection()
-        for row in range(self.table.rowCount()):
-            cid = self.table.item(row, 0).data(Qt.UserRole)
-            r = self._row(cid)
-            self.table.setRowHidden(row, want != "all" and (not r.get("rim_marked") if want == "marked"
-                                                             else state_of(r) != want))
-            if cid == self.selected:
-                self.table.selectRow(row)
-        self.table.blockSignals(False)
-
-    def _set_list_filter(self, key: str) -> None:
-        self.list_filter = key
-        if self.result:
-            self._fill_table()
-
-    def show_tab(self, key: str, remember: bool = True) -> None:
-        self.pages.setCurrentIndex(list(self.tabs).index(key))
-        self.tabs[key].setChecked(True)
-        if remember:
-            _remember(tab=key)
 
     def _contour_dialog(self) -> None:
         self.contour_dlg.exec()
@@ -1297,19 +1175,20 @@ class MainWindow(QMainWindow):
         self.b_discard.setEnabled(r is not None)
         self.b_confirm.setEnabled(bool(r and r["status"] == STATUS_KEPT))
         self.b_confirm.setText("Undo Confirm (C)" if r and r.get("confirmed") else "Confirm (C)")
-        self.b_note.setEnabled(r is not None)
-        self.b_redraw.setEnabled(r is not None or self._per_image())
-        self.b_redraw.setText("New image I₀ fields (R)" if self._per_image() else "New I₀ Fields (R)")
-        self.b_delete.setVisible(bool(r and r["manual"]))      # only a contour drawn by hand
         if r is None:
-            self.panel.show_cell(None)
+            self.panel.show_cell(None, {})
             return
         self.b_discard.setText("Restore (X)" if r["status"] == "discarded" else "Discard (X)")
-        self.panel.show_cell(r, self.result.cells.get(r["cell"]), self.result.gray,
-                             self.result.labels, self.study.settings,
-                             note=self.review.notes.get(str(r["cell"]), ""),
-                             knee=self._knee_of(r), blind=self._blind())
-        self.panel.show_object(self._object_lines(r))
+        from ..labels import rule_value
+        from ..objects import object_label
+        blind = self._blind()
+        values = {} if blind else self._object_values(r)
+        groups = [g for g in self.study.label_groups if g.get("applies_to") == "object"]
+        chosen = {g["key"]: object_label(self.review.labels, g["key"], r["cell"]) for g in groups}
+        proposed = {} if blind else {g["key"]: rule_value(g, {"od_mean": r.get("od"), **values}) for g in groups}
+        self.panel.show_cell(r, values, self.result.cells.get(r["cell"]), self.result.gray,
+                             self.result.labels, self.study.settings, knee=self._knee_of(r), blind=blind,
+                             chosen=chosen, proposed=proposed)
 
     def _update_status(self) -> None:
         if not self.images:
@@ -1358,15 +1237,6 @@ class MainWindow(QMainWindow):
             self._update_detail()
             self._update_review()
 
-    def _table_selection(self) -> None:
-        items = self.table.selectedItems()
-        if items:
-            cid = items[0].data(Qt.UserRole)
-            self.select_cell(cid)
-            r = self._row(cid)
-            if r:
-                self.view.zoom_to(r["x"], r["y"], 300)
-
     # ── knee (spec 003 §2a) ─────────────────────────────────
     def _annotate_rims(self) -> None:
         """Marked = the study's knee rule on the stored continuous values; the choice is the review's."""
@@ -1399,26 +1269,42 @@ class MainWindow(QMainWindow):
                 "od_trim": v.get("od_mean_trim"), "area": v.get(a), "area_trim": v.get(a + "_trim"),
                 "unit": "µm²" if ps else "px²", "trim": r["rim_trim"], "action": self.study.rim.get("action", "mark")}
 
-    def _object_lines(self, r: dict) -> list[tuple[str, str]]:
-        """Inspector (spec 003 contract ui-stations): labels per group, found by, probability."""
-        from ..export import judged
-        from ..labels import groups, rule_value
-        j = judged(self.review)
-        o = j["objects"].get(str(r["cell"])) or {}
-        blind, out = self._blind(), []
-        for g in groups(self.study):
-            if g["applies_to"] != "object":
+    def _object_values(self, r: dict) -> dict:
+        """The study's measures for one object, as the export computes them (column → value)."""
+        from ..export import object_values
+        return object_values(self.study, self.images[self.idx], self.img, self.result, r["cell"])
+
+    def set_object_label(self, group: str, value: str) -> None:
+        """Inspector: this reviewer's class for the selected object ('' takes it back)."""
+        from ..objects import set_object_label
+        cid = self.selected
+        if self.result is None or self._row(cid) is None:
+            return
+        self._edit(lambda rv: set_object_label(rv.labels, group, cid, value or None))
+
+    def _label_key(self, group: str, cls: str) -> None:
+        """A label's hotkey: sets the class, the same key again takes it back."""
+        from ..objects import object_label
+        if self.result is None or self._row(self.selected) is None:
+            return
+        same = object_label(self.review.labels, group, self.selected) == cls
+        self.set_object_label(group, "" if same else cls)
+
+    def _label_keys(self) -> None:
+        """Hotkeys of the study's object labels; only 5–9 are free as bare keys, the rest take ⌘."""
+        for sc in getattr(self, "_label_shortcuts", []):
+            sc.setEnabled(False); sc.deleteLater()
+        self._label_shortcuts = []
+        for g in self.study.label_groups:
+            if g.get("applies_to") != "object":
                 continue
-            e = j["labels"].get(g["key"], {}).get(str(r["cell"])) or {}
-            mine = (e.get("by") or {}).get(OWNER)
-            rule = None if blind else rule_value(g, {"od_mean": r.get("od")})
-            parts = ([tr("rule {v}", v=rule)] if rule else []) + ([tr("you {v}", v=mine["value"])] if mine else [])
-            out.append((g["label"], ", ".join(parts) or "–"))
-        found = o.get("found_by") or (["drawn"] if r["manual"] else [self.study.settings.cellpose.model])
-        out.append((tr("Found by"), ", ".join(found)))
-        if o.get("probability") is not None:
-            out.append((tr("Probability"), f"{o['probability']:.2f}"))
-        return out
+            for c in g["classes"]:
+                k = c.get("hotkey")
+                if not k:
+                    continue
+                seq = k if k in "56789" else f"Ctrl+{k}"     # 1–4 and letters are taken, ⌥1–3 too
+                sc = QShortcut(QKeySequence(seq), self, activated=lambda gk=g["key"], ck=c["key"]: self._label_key(gk, ck))
+                self._label_shortcuts.append(sc)
 
     def toggle_trim(self) -> None:
         """T: count the trimmed contour of a nucleus with a knee, or the whole one again."""
@@ -1598,49 +1484,18 @@ class MainWindow(QMainWindow):
             self.undo()                     # drawn, nothing written: as if never drawn
         self._new_circle = -1
 
-    def _fill_comments(self) -> None:
-        """Notes tab: the image's note, its comment circles, the cells' notes – a click jumps there."""
-        from ..comments import all_text
-        _clear_layout(self.notes_l)
-        rv = self.review
-        cell_notes = [(int(k), t) for k, t in rv.notes.items() if t.strip()]
-        def section(title: str) -> None:
-            self.notes_l.addWidget(QLabel(f"<b>{title}</b>", objectName="caption"))
-        def entry(text: str, tip: str, on_click) -> None:
-            b = QPushButton(text); b.setToolTip(tip); b.clicked.connect(on_click)
-            b.setStyleSheet("text-align: left; padding: 6px 8px;")
-            self.notes_l.addWidget(b)
-        if rv.note:
-            section("This image")
-            entry(f"❝  {rv.note.splitlines()[0][:70]}", rv.note, lambda: self.edit_note(0))
-        if rv.marks:
-            section("Circles in the image")
-            for k, m in enumerate(rv.marks):
-                first = m.get("text", "").splitlines()[0][:60] if m.get("text") else ""
-                entry(f"{k + 1}, {first}", all_text(m),
-                      lambda _=False, m=m: self.view.zoom_to(m["x"], m["y"], 4 * m["r"] + 80))
-        if cell_notes:
-            section(f"{self.panel.noun}s" if self.panel.noun == "Cell" else "Nuclei")
-            for cid, t in sorted(cell_notes):
-                entry(f"#{cid}, {t.splitlines()[0][:60]}", t, lambda _=False, c=cid: self._jump_to(c))
-        if not (rv.note or rv.marks or cell_notes):
-            self.notes_l.addWidget(QLabel("No notes yet.", objectName="caption"))
-        n = bool(rv.note) + len(rv.marks) + len(cell_notes)
-        self.tabs["notes"].setText(f"Notes {n}" if n else "Notes")
-
     def _jump_to(self, cid: int) -> None:
         r = self._row(cid)
         if r:
             self.select_cell(cid)
             self.view.zoom_to(r["x"], r["y"], 300)
-            self.show_tab("cell")
 
     def edit_note(self, cid: int) -> None:
         """N / tool 3: the remark of a cell, or of the whole image when no cell is hit."""
         if self.result is None:
             return
         r = self._row(cid) if cid else None
-        title = f"Note, {self.panel.noun} #{cid}" if r else "Note, this image"
+        title = f"Note, {self.noun} #{cid}" if r else "Note, this image"
         old = self.review.notes.get(str(cid), "") if r else self.review.note
         text = edit_note(self, title, old)
         if text is None or text == old:
@@ -2036,7 +1891,7 @@ class MainWindow(QMainWindow):
         self.view.set_proposals(props if self._pale_round() else [], self.sel_prop)   # pale ones dashed from the start
         on_prop = 0 <= self.sel_prop < len(props)
         show = not on_prop and (self.round != 3 or self._row(self.selected) is not None)
-        self.panel.head.setVisible(show); self.panel.details.setVisible(show)
+        self.panel.setVisible(show)
         shape = self.result.labels.shape
         contrast = self._contrast[1] if getattr(self, "_contrast", (None,))[0] == self.images[self.idx].path else None
         state = {pale.NUCLEUS: "approved", dc.NOT_NUCLEUS: "rejected", dc.UNSURE: "unsure"}
@@ -2148,6 +2003,12 @@ class MainWindow(QMainWindow):
         from PySide6.QtGui import QCursor
         from PySide6.QtWidgets import QMenu
         m = QMenu(self)
+        r = self._row(self.selected) if self.result else None
+        m.addAction(tr("Note…") + "  (N)", lambda: self.edit_note(self.selected))
+        m.addAction((tr("New image I₀ fields") if self._per_image() else tr("New I₀ Fields")) + "  (R)", self.redraw_fields)
+        if r and r["manual"]:
+            m.addAction(tr("Delete Drawn Contour"), self.delete_manual)
+        m.addSeparator()
         m.addAction("☀︎  Brightness & contrast …", self.adjust_display)
         reset = m.addAction("Reset brightness", self.reset_display)
         reset.setEnabled(bool(self.review.display))
@@ -2412,7 +2273,6 @@ class MainWindow(QMainWindow):
             return
         if mark is not None:
             self.view.zoom_to(mark["x"], mark["y"], max(300, 3 * mark.get("r", 0)))
-        self.show_tab("notes")
 
     def show_help(self) -> None:
         from .help import HelpWindow

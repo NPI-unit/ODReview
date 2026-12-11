@@ -82,6 +82,16 @@ def test_version_counts_changes():
     assert s.version == 2 and s.blind
 
 
+def test_chain_is_centred():
+    import os
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QApplication
+    from nkreview.qt.chain import Chain
+    app = QApplication.instance() or QApplication([])
+    assert Chain().view.alignment() == Qt.AlignCenter
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

@@ -98,6 +98,21 @@ def _entry_cols(prefix: str, entry: dict | None) -> dict:
             f"{prefix}_agree": (len({j["value"] for j in by.values()}) == 1) if by else None}
 
 
+def object_values(study: Study, info: ImageInfo, img: np.ndarray, res: ImageResult, cid: int) -> dict:
+    """The study's enabled measures for one object (column → value, trimmed as <column>_trim)."""
+    from scipy import ndimage as ndi
+    from .analysis import pixel_size
+    from .measures import Ctx, run
+    sl = ndi.find_objects((res.labels == cid).astype(np.uint8))
+    if not sl or sl[0] is None:
+        return {}
+    sl = sl[0]
+    cm = res.cells.get(cid)
+    ctx = Ctx(rgb=img[sl] if img is not None else None, gray=res.gray[sl], i0=cm.i0 if cm else None,
+              pixel_size=pixel_size(study.settings, info.path))
+    return run(ctx, res.labels[sl] == cid, study.measures, study.rim if "radial_rim" in study.measures else None)
+
+
 def measure_rows(study: Study, info: ImageInfo, img: np.ndarray, res: ImageResult, rv: Review) -> dict:
     """Adds the enabled measures (whole and, with a knee, trimmed) and per label group the rule
     value, final judgement and agreement to res.rows; returns the image's columns (quality,

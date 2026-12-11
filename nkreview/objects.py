@@ -14,6 +14,7 @@ import copy
 MANUAL_ID_BASE = 10000
 OWNER = "R-OWNR"                     # 0.11 decisions belong to the study's owner
 EXISTS, CLASS, QUALITY = "exists", "class", "quality"
+INSPECTOR = "inspector"               # a label set in the inspector; the 0.11 decisions never touch it
 NUCLEUS, NOT, UNSURE = "nucleus", "not", "unsure"
 V1_NOT, V1_UNSURE = "not_nucleus", "unsure"
 QUALITY_OF = {"include": "good", "maybe": "limited", "exclude": "unusable"}
@@ -60,6 +61,7 @@ def view(d: dict, me: str = OWNER) -> dict:
         m = _mine(entry, me)
         if m and "at" in m:                                 # came from a 0.11 decision
             c = _mine(classes.get(sid), me)
+            c = None if c and c.get("via") == INSPECTOR else c
             val = c["value"] if c else {NUCLEUS: NUCLEUS, NOT: V1_NOT, UNSURE: V1_UNSURE}[m["value"]]
             decisions[sid] = {"value": val, "by": m.get("via", ""), "at": m["at"],
                               "changed_from": copy.deepcopy(m.get("changed_from"))}
@@ -68,6 +70,11 @@ def view(d: dict, me: str = OWNER) -> dict:
     q = _counted((d.get("image_labels") or {}).get(QUALITY), me)
     return {"confirmed": confirmed, "discarded": discarded, "decisions": decisions, "manual": manual,
             "classification": CLASSIFICATION_OF.get(q["value"], "") if q else ""}
+
+
+def _from_inspector(entry: dict | None, me: str) -> bool:
+    j = _mine(entry, me)
+    return bool(j and j.get("via") == INSPECTOR)
 
 
 def _set(entry_map: dict, sid: str, me: str, judgement: dict | None) -> None:
@@ -83,6 +90,19 @@ def _set(entry_map: dict, sid: str, me: str, judgement: dict | None) -> None:
         entry_map[sid] = entry
     else:
         entry_map.pop(sid, None)
+
+
+def object_label(labels: dict, group: str, oid: int, me: str = OWNER) -> str | None:
+    """This reviewer's class for an object in a label group (None = not judged)."""
+    j = _mine((labels.get(group) or {}).get(str(oid)), me)
+    return j["value"] if j else None
+
+
+def set_object_label(labels: dict, group: str, oid: int, value: str | None, me: str = OWNER) -> None:
+    """Set (None: take back) this reviewer's class; an emptied group goes."""
+    _set(labels.setdefault(group, {}), str(oid), me, {"value": value, "via": INSPECTOR} if value else None)
+    if not labels[group]:
+        del labels[group]
 
 
 def write(legacy: dict, d: dict, me: str = OWNER) -> dict:
@@ -108,9 +128,11 @@ def write(legacy: dict, d: dict, me: str = OWNER) -> dict:
                 j["via"] = dec["by"]
         _set(exists, sid, me, j)
         cls = dec and dec["value"] not in (NUCLEUS, V1_NOT, V1_UNSURE)
-        _set(classes, sid, me, {"value": dec["value"]} if cls else None) if (cls or sid in classes) else None
+        if (cls or sid in classes) and not _from_inspector(classes.get(sid), me):
+            _set(classes, sid, me, {"value": dec["value"]} if cls else None)
     for group in (exists, classes):                       # taken back since: undecided again
-        for sid in [s for s in group if s not in ids and me in (group[s].get("by") or {})]:
+        for sid in [s for s in group if s not in ids and me in (group[s].get("by") or {})
+                    and not _from_inspector(group[s], me)]:
             _set(group, sid, me, None)
     kept = {}                           # what a drawn object carries besides its contour (contour_choice)
     for k in [k for k, o in objects.items() if o.get("origin") == "drawn" and int(k) >= MANUAL_ID_BASE]:

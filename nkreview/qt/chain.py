@@ -98,7 +98,7 @@ class _Canvas(QGraphicsView):
         self.setDragMode(QGraphicsView.ScrollHandDrag)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
-        self.setAlignment(Qt.AlignLeft | Qt.AlignTop)
+        self.setAlignment(Qt.AlignCenter)              # the chain sits in the middle (Finn, 2026-12-11)
 
     def set_zoom(self, z: float) -> None:
         z = min(max(z, ZMIN), ZMAX)
