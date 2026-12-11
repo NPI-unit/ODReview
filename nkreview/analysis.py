@@ -22,7 +22,7 @@ from . import od as odm
 from .classes import class_keys, classify_od, effective_schema
 from .measure import CellMeasure, PROFILE_RINGS, _seed, gray_image, measure_cell, place_image_fields
 from .segment import (
-    METHOD_CELLPOSE, METHOD_HYBRID, METHOD_THRESHOLD, cached_cellpose, params_for_image, polygon_mask,
+    METHOD_CELLPOSE, METHOD_HYBRID, METHOD_THRESHOLD, cached_contrast, cached_cellpose, params_for_image, polygon_mask,
     refine_hybrid, threshold_segment,
 )
 from .state import I0_LOCAL, I0_PER_IMAGE, I0_RELATIVE, MANUAL_ID_BASE, OD_DAB, Review, Settings
@@ -150,6 +150,25 @@ def _r(v, n=4):
     return None if v is None else round(float(v), n)
 
 
+BODY_GREY = 15.0      # shortcut: the default `pale_grey` of Study.rounds; pass the study's value when it varies
+
+
+def cell_bodies(folder: Path, image: Path, shape: tuple, proposals: list | None, free: np.ndarray,
+                margin: int) -> np.ndarray:
+    """Where a cell body may be that the contours miss: every pale candidate not approved (an approved
+    one is a drawn cell already) and every spot of the contrast image darker than its free background
+    by more than BODY_GREY, each grown by `margin` px."""
+    out = np.zeros(shape, bool)
+    for p in proposals or []:
+        if p.get("state") != "approved" and p.get("poly"):
+            out |= polygon_mask(shape, p["poly"])
+    c = cached_contrast(folder, image)
+    if c is not None and c.shape[:2] == shape and free.any():
+        g = c[..., 0].astype(np.float32)
+        out |= g < float(np.median(g[free])) - BODY_GREY
+    return ndi.binary_dilation(out, iterations=margin) if out.any() and margin > 0 else out
+
+
 def analyze(folder: Path, image: Path, img: np.ndarray, s: Settings, rv: Review,
             cp: np.ndarray | None = None, limits: tuple | None = None) -> ImageResult:
     """`limits`: kept nucleus area in px from an Objective step; None = area_limits()."""
@@ -183,6 +202,10 @@ def analyze(folder: Path, image: Path, img: np.ndarray, s: Settings, rv: Review,
     # for the relative I₀ check (exposure differs between series).
     free = ~ndi.binary_dilation(labels > 0, iterations=40) & background_ok
     i0_ref = float(np.median(gray[free][::7])) if free.sum() > 5000 else None
+    # Cell bodies seen only in enhanced contrast: new I₀ fields keep off them; fields already
+    # stored or set by hand stay (Finn, 2026-12-11; a hint for those was dropped as unreliable).
+    bodies = cell_bodies(folder, image, labels.shape, rv.proposals, free, s.i0_ring_inner)
+    place_ok, place_free = background_ok & ~bodies, free & ~bodies
     H, W = labels.shape
     discarded = set(int(v) for v in rv.discarded)
     confirmed = set(int(v) for v in rv.confirmed)
@@ -215,7 +238,7 @@ def analyze(folder: Path, image: Path, img: np.ndarray, s: Settings, rv: Review,
 
     if s.i0_scope == I0_PER_IMAGE:
         res.image_fields = (rv.i0_fields.get(IMAGE_KEY) or rv.i0_auto.get(IMAGE_KEY)
-                            or place_image_fields(free, s, _seed(image.name, 0, int(rv.i0_seed.get(IMAGE_KEY, 0)))))
+                            or place_image_fields(place_free, s, _seed(image.name, 0, int(rv.i0_seed.get(IMAGE_KEY, 0)))))
         _pin(IMAGE_KEY, res.image_fields)
     for idx, sl in enumerate(ndi.find_objects(labels), start=1):
         if sl is None:
@@ -225,7 +248,7 @@ def analyze(folder: Path, image: Path, img: np.ndarray, s: Settings, rv: Review,
         n = int(m.sum())
         if n == 0:
             continue
-        cm = measure_cell(gray, labels, cid, sl, background_ok, s, image.name,
+        cm = measure_cell(gray, labels, cid, sl, place_ok, s, image.name,
                           manual_fields=rv.i0_fields.get(str(cid)) or rv.i0_auto.get(str(cid)),
                           redraw=int(rv.i0_seed.get(str(cid), 0)), image_fields=res.image_fields)
         res.cells[cid] = cm

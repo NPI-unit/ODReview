@@ -89,6 +89,12 @@ def test_no_help_text():
     assert long == [], long
 
 
+def test_no_hint_for_a_field_on_a_body():
+    p = CellPanel(); p.configure(["od_mean"], [])
+    p.show_cell({**ROW, "i0_on_body": True}, {}, s=settings())
+    assert not shown(p, p.i0_warn)
+
+
 # ── in the main window ──────────────────────────────────────
 def _settle(sec=1.0):
     import time
@@ -164,6 +170,27 @@ def test_letter_hotkey_never_takes_a_window_key():
     w, _ = _window([g])
     seqs = [sc.key().toString() for sc in w._label_shortcuts]
     assert seqs == ["Ctrl+C", "6"], seqs
+    w.close()
+
+
+def test_hidden_inspector_leaves_a_strip_with_one_button():
+    from PySide6.QtWidgets import QToolButton
+    w, _ = _window([])
+    a = w.docks.toggle_action("inspector")
+    a.trigger(); _settle(0.3)                                   # hide
+    assert w.insp_strip.isVisible()
+    buttons = [b for b in w.insp_strip.findChildren(QToolButton) if b.isVisibleTo(w.insp_strip)]
+    assert buttons == [w.b_show_insp], buttons
+    w.b_show_insp.click(); _settle(0.3)
+    assert a.isChecked() and not w.insp_strip.isVisible()
+    w.close()
+
+
+def test_no_toolbar_button_inspector_hides_from_its_own_head():
+    w, _ = _window([])
+    assert not hasattr(w, "b_right")
+    w.b_hide_insp.click(); _settle(0.3)
+    assert not w.docks.toggle_action("inspector").isChecked() and w.insp_strip.isVisible()
     w.close()
 
 

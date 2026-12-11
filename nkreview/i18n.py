@@ -592,6 +592,8 @@ DE = {
     "I₀ warning, open": "I₀-Warnung, offen",
     "excluded": "ausgeschlossen",
     "discarded": "verworfen",
+    "Show the inspector": "Inspektor zeigen",
+    "Hide the inspector": "Inspektor ausblenden",
 }
 
 TABLES = {"de": DE}

@@ -66,9 +66,29 @@ def test_enter_asks_for_missed_nuclei_before_finishing():
     w = _window()
     w.enter_key(); _settle(0.3)
     assert w.round == 3 and not w.review.reviewed, "first Enter: the whole image with the pen"
-    assert "missed" in w.card.whole_note.text().lower()
     w.close()
 
+
+def test_whole_image_card_has_no_help_text_and_no_tiles():
+    from PySide6.QtWidgets import QLabel
+    w = _window()
+    w.enter_key(); _settle(0.3)
+    texts = [l.text() for l in w.card.findChildren(QLabel) if l.isVisibleTo(w.card) and l.text()]
+    assert texts == [], texts
+    w.close()
+
+
+def test_whole_image_card_is_short():
+    w = _window()
+    w.enter_key(); _settle(0.3)
+    assert not w.card.isVisibleTo(w), "no unsure nuclei: nothing to show"
+    w.close()
+
+
+def test_a_drawn_nucleus_has_no_title():
+    """Finn 2026-12-11: no "Drawn nucleus" heading over a nucleus drawn by hand."""
+    from nkreview.qt import app as A
+    assert "Drawn nucleus" not in open(A.__file__, encoding="utf-8").read()
 
 if __name__ == "__main__":
     for name, fn in list(globals().items()):

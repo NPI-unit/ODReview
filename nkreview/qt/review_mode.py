@@ -170,6 +170,7 @@ class NucleusCard(QFrame):
         self.bar = QProgressBar(); self.bar.setTextVisible(False); self.bar.setFixedHeight(6)
         lay.addWidget(self.bar)
         self.pages = QStackedWidget()
+        self.pages.currentChanged.connect(self._fit_page)          # as tall as the page shown, not the tallest
         # page 0: the nucleus up close
         w = QWidget(); g = QGridLayout(w); g.setContentsMargins(0, 0, 0, 0); g.setHorizontalSpacing(10); g.setVerticalSpacing(2)
         self.z_orig, self.z_con = QLabel(objectName="zoom"), QLabel(objectName="zoom")
@@ -190,43 +191,43 @@ class NucleusCard(QFrame):
         self.pages.addWidget(self.msg)
         # page 2: the whole image
         w = QWidget(); v = QVBoxLayout(w); v.setContentsMargins(0, 0, 0, 0); v.setSpacing(8)
-        v.addWidget(QLabel("Look for nuclei without a contour and draw them, then finish the image (Enter).",
-                           wordWrap=True))
-        tiles = QGridLayout(); tiles.setSpacing(8); self.tiles = []
-        for k in range(4):
-            f = QFrame(objectName="metricCard"); fl = QVBoxLayout(f); fl.setContentsMargins(10, 8, 10, 8); fl.setSpacing(0)
-            val, cap = QLabel("", objectName="tileValue"), QLabel("", objectName="caption")
-            fl.addWidget(val); fl.addWidget(cap); tiles.addWidget(f, k // 2, k % 2); self.tiles.append((val, cap))
-        v.addLayout(tiles)
-        self.whole_note = QLabel("", objectName="caption", wordWrap=True); v.addWidget(self.whole_note)
         self.b_unsure = QPushButton(""); self.b_unsure.setProperty("class", "big"); self.b_unsure.setFocusPolicy(Qt.NoFocus)
         self.b_unsure.setToolTip("Look at the nuclei marked unsure again, one after the other. Optional.")
         self.b_unsure.clicked.connect(on_unsure); v.addWidget(self.b_unsure)
         self.pages.addWidget(w)
         lay.addWidget(self.pages)
 
+    def _fit_page(self, cur: int) -> None:
+        from PySide6.QtWidgets import QSizePolicy
+        for i in range(self.pages.count()):
+            on = i == cur
+            self.pages.widget(i).setSizePolicy(QSizePolicy.Preferred if on else QSizePolicy.Ignored,
+                                               QSizePolicy.Preferred if on else QSizePolicy.Ignored)
+        self.pages.updateGeometry(); self.layout().invalidate(); self.updateGeometry()
+
     def _head(self, title: str, source: str, done: int, total: int) -> None:
         self.title.setText(title); self.source.setText(source)
         self.bar.setRange(0, max(total, 1)); self.bar.setValue(done); self.bar.setVisible(total > 0)
 
     def show_nucleus(self, title: str, source: str, done: int, total: int, orig: QPixmap, con: QPixmap) -> None:
+        self.show()
         self._head(title, source, done, total)
         self.z_orig.setPixmap(orig); self.z_con.setPixmap(con)
         self.pages.setCurrentIndex(0)
 
     def show_message(self, title: str, text: str, done: int = 0, total: int = 0) -> None:
+        self.show()
         self._head(title, "", done, total)
         self.msg.setText(text); self.pages.setCurrentIndex(1)
 
     def set_unsure(self, n: int) -> None:
         self.b_unsure.setText(f"Unsure: {n}, look again ›"); self.b_unsure.setVisible(n > 0)
 
-    def show_whole(self, tiles: list[tuple], note: str) -> None:
-        self._head("Whole image", "", 0, 0)
-        for (val, cap), (v, c) in zip(self.tiles, tiles):
-            val.setText(str(v)); cap.setText(c)
-        self.whole_note.setText(note); self.pages.setCurrentIndex(2)
-
+    def show_whole(self) -> None:
+        """Whole image: only "Unsure: n" when there are unsure ones; otherwise the card hides."""
+        self._head("", "", 0, 0)
+        self.pages.setCurrentIndex(2)
+        self.setVisible(not self.b_unsure.isHidden())
 
 def zooms(img: np.ndarray, mask: np.ndarray, contrast: np.ndarray | None) -> tuple[QPixmap, QPixmap]:
     """The nucleus up close, original and enhanced, its outline drawn in the accent colour.

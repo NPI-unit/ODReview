@@ -408,7 +408,7 @@ class CellPanel(QWidget):
         self.i0_warn.setVisible(bad)
         if bad:
             self.i0_warn.setText(tr("⚠ No background found") if row.get("i0") is None else tr("⚠ I₀ outside the range"))
-            self.i0_warn.setStyleSheet(f"color:{T()['accent_warn']};")
+        self.i0_warn.setStyleSheet(f"color:{T()['accent_warn']};")
         self.map.setVisible(show_od); self.map_t.setVisible(show_od)
         self.prof.setVisible(rim and not blind); self.prof_t.setVisible(rim and not blind)
         if show_od and cm is not None and cm.i0 and labels is not None:

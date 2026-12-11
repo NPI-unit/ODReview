@@ -347,7 +347,9 @@ class MainWindow(QMainWindow):
         hr = QHBoxLayout()
         self.img_name = QLabel(""); f = self.img_name.font(); f.setBold(True); self.img_name.setFont(f)
         self.img_done = QLabel("")
-        hr.addWidget(self.img_name, 1); hr.addWidget(self.img_done)
+        self.b_hide_insp = QToolButton(objectName="sideHide"); self.b_hide_insp.setAutoRaise(True)
+        self.b_hide_insp.setToolTip(tr("Hide the inspector") + "  (⌃⌘I)"); self.b_hide_insp.setAccessibleName(tr("Hide the inspector"))
+        hr.addWidget(self.img_name, 1); hr.addWidget(self.img_done); hr.addWidget(self.b_hide_insp)
         hv.addLayout(hr)
         self.progress = QProgressBar(); self.progress.setTextVisible(False); self.progress.setFixedHeight(6)
         hv.addWidget(self.progress)
@@ -440,7 +442,6 @@ class MainWindow(QMainWindow):
         bar.addWidget(gap)
         bar.addWidget(self.b_done)
         bar.addWidget(self.b_settings)
-        self.b_right = QToolButton(objectName="paneBtn"); bar.addWidget(self.b_right)
         self.addToolBar(bar)
         self._topbar = bar
         self.setUnifiedTitleAndToolBarOnMac(True)
@@ -464,11 +465,11 @@ class MainWindow(QMainWindow):
         m = self.m_view
         first = m.actions()[0] if m.actions() else None
         keys = {"images": "Ctrl+Meta+S", "inspector": "Ctrl+Meta+I"}
-        for key, btn, icon in (("images", None, "sidebar"), ("inspector", self.b_right, "panel")):
+        for key, btn, icon in (("images", None, "sidebar"), ("inspector", None, "panel")):
             a = self.docks.toggle_action(key)
             a.setShortcut(QKeySequence(keys[key]))
             m.insertAction(first, a)
-            if btn is None:                 # the image list hides with its own button (Finn: no second one)
+            if btn is None:                 # list and inspector hide with their own buttons (Finn: no second one)
                 continue
             btn.setDefaultAction(a); btn.setAutoRaise(True); btn.setToolButtonStyle(Qt.ToolButtonIconOnly)
             tip = tr("Show or hide the image list") if key == "images" else tr("Show or hide the inspector")
@@ -513,6 +514,23 @@ class MainWindow(QMainWindow):
             strip.hide(); self.b_hide_side.hide()
         self._icon_buttons += [(self.b_hide_side, "sidebar"), (self.b_show_side, "sidebar"),
                                ]
+        # collapsed inspector: the same 40 px strip on the right, only the button that opens it (Finn, 2026-12-11)
+        istrip = self.insp_strip = _TB(tr("Inspector"), objectName="sideStrip")
+        istrip.setMovable(False); istrip.setFloatable(False); istrip.setOrientation(Qt.Vertical)
+        istrip.toggleViewAction().setVisible(False)
+        insp = self.docks.toggle_action("inspector")
+        self.b_show_insp = QToolButton(objectName="sideHide"); self.b_show_insp.setAutoRaise(True)
+        self.b_show_insp.setToolTip(tr("Show the inspector") + "  (⌃⌘I)"); self.b_show_insp.setAccessibleName(tr("Show the inspector"))
+        istrip.addWidget(self.b_show_insp)
+        self.addToolBar(Qt.RightToolBarArea, istrip)
+        if insp is not None:
+            self.b_show_insp.clicked.connect(lambda: None if insp.isChecked() else insp.trigger())
+            self.b_hide_insp.clicked.connect(lambda: insp.trigger() if insp.isChecked() else None)
+            insp.toggled.connect(lambda on: istrip.setVisible(not on))
+            istrip.setVisible(not insp.isChecked())
+        else:
+            istrip.hide()
+        self._icon_buttons += [(self.b_show_insp, "panel"), (self.b_hide_insp, "panel")]
 
     def _show_zoom(self) -> None:
         z = self.view.transform().m11()
@@ -1904,14 +1922,10 @@ class MainWindow(QMainWindow):
             if len(xx):
                 self._sel_box = (xx.min(), yy.min(), xx.max() + 1, yy.max() + 1)
         if self.round == 3:
-            rv = self.review
-            drawn = sum(1 for d in rv.decisions.values() if d.get("by") == "drawn")
             unsure = (sum(bool(r.get("unsure")) for r in self.result.rows)
                       + sum(p["state"] == dc.UNSURE for p in self._props()))
             self.card.set_unsure(unsure)
-            self.card.show_whole([(len(rv.confirmed), "Approved nuclei"), (sum(p["state"] == "approved" for p in props), "Of these pale"),
-                                  (drawn, "Drawn by hand"), (len(rv.discarded) + sum(p["state"] == "rejected" for p in props), "Rejected")],
-                                 tr("Missed a nucleus? Draw it with the pen. Enter finishes the image."))
+            self.card.show_whole()
         elif self.round == 2:
             done, total = self._round_counts()[2] or (0, 0)
             if on_prop:
@@ -1934,7 +1948,7 @@ class MainWindow(QMainWindow):
             r = self._row(self.selected)
             if r:
                 cid = r["cell"]
-                title = (f"Nucleus {ids.index(cid) + 1} of {total}" if cid in ids else "Drawn nucleus")
+                title = f"Nucleus {ids.index(cid) + 1} of {total}" if cid in ids else ""
                 self.card.show_nucleus(title, state.get(dc.value(self.review, cid))
                                        or ("approved" if cid in self.review.confirmed else
                                            "rejected" if cid in self.review.discarded else "open"),
