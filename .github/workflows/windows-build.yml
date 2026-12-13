@@ -1,0 +1,95 @@
+# Windows release build. macOS is built locally (tools/build_release.py) —
+# macOS minutes count ten-fold in a private repository.
+#
+# Runs on a version tag (v18.1.0) and on branches build/** (to try changes).
+# The ZIP lands as an artifact; odr_lizenz/publish.py (ODReview Management) on the Mac
+# signs it (the private key never leaves the Mac) and publishes it.
+name: Windows-Build
+
+on:
+  push:
+    tags: ['v*']
+    branches: ['build/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 75
+    env:
+      QT_QPA_PLATFORM: offscreen
+      # Qt's off-screen platform finds no fonts on Windows by itself and draws
+      # boxes about twice as wide as Segoe UI — every width test would be wrong.
+      QT_QPA_FONTDIR: C:\Windows\Fonts
+      PYTHONIOENCODING: utf-8
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
+        with:
+          python-version: '3.12'
+
+      # The versions tested on the Mac (constraints-windows.txt = requirements-lock-macos.txt without
+      # hashes), torch 2.12.0 as CPU build: the runner has no GPU. install.bat does the same on a lab PC.
+      - name: Pakete installieren
+        run: |
+          python -m pip install --disable-pip-version-check torch==2.12.0 torchvision==0.27.0 --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install --disable-pip-version-check --only-binary=:all: -c constraints-windows.txt -r requirements.txt
+
+      - name: Tests (Quellcode)
+        shell: pwsh
+        run: |
+          $failed = @()
+          foreach ($t in Get-ChildItem tests/test_*.py) {
+            python $t.FullName *> "$env:RUNNER_TEMP/$($t.Name).log"
+            if ($LASTEXITCODE) { $failed += $t.Name; Get-Content "$env:RUNNER_TEMP/$($t.Name).log" -Tail 40 }
+            else { Write-Host "ok   $($t.Name)" }
+          }
+          if ($failed.Count) { Write-Error "failed: $($failed -join ', ')"; exit 1 }
+
+      - name: Kompilieren, gegen die kompilierten Module testen, packen
+        run: python tools/build_release.py
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        with:
+          name: ODReview-windows
+          path: dist/ODReview-*-windows.zip
+          retention-days: 30
+
+      # The setup wizard (installer/windows/nkreview.iss) packs the staged
+      # release folder build/release/ODReview plus a private Python 3.12:
+      # the NuGet package "python" (3.12.10 is the last 3.12 with Windows
+      # binaries). Its own artifact.
+      - name: Python für die Setup.exe (NuGet „python“)
+        shell: pwsh
+        run: |
+          Invoke-WebRequest https://www.nuget.org/api/v2/package/python/3.12.10 -OutFile build/python-nuget.zip
+          # SHA512 from NuGet's catalog entry for python 3.12.10 (packageHash), pinned here:
+          # the Python bundled into Setup.exe must be exactly that package.
+          $want = "BBDA4DCF688A94211B62D50968A91B38F305D0B8D1ECD90269F74A86F8A0A4FCEBB7CA162A0753A47691EB3DF0C964009BD3D8194C6FD19AFAE8D5FD01E1CC0F"
+          $got = (Get-FileHash build/python-nuget.zip -Algorithm SHA512).Hash
+          if ($got -ne $want) { Write-Error "python-nuget.zip: SHA512 $got, erwartet $want"; exit 1 }
+          Expand-Archive build/python-nuget.zip build/python-nuget
+          & build/python-nuget/tools/python.exe -I -c "import sys, venv, ensurepip; assert sys.version_info[:2] == (3, 12); print(sys.version)"
+
+      - name: Setup.exe bauen (Inno Setup)
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+            if ($LASTEXITCODE) { exit 1 }
+          }
+          $ver = python -c "import re, pathlib; print(re.search(r'__version__ = .(.+).', pathlib.Path('nkreview/__init__.py').read_text()).group(1))"
+          & $iscc /Q "/DAppVersion=$ver" installer/windows/nkreview.iss
+          if ($LASTEXITCODE) { exit 1 }
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        with:
+          name: ODReview-windows-setup
+          path: dist/ODReview-Setup.exe
+          retention-days: 30

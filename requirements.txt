@@ -48,3 +48,6 @@ PySide6-Essentials>=6.8
 # Dockable panels (spec 002). Each release is built for exactly one PySide6 version, so update
 # both together; without it the app falls back to plain Qt docks.
 PySide6-QtAds
+
+# Update packages are Ed25519-signed; this checks the signatures (as in ErysReview).
+cryptography>=44

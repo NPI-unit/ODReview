@@ -1,0 +1,31 @@
+{
+  "name": "nuclei_cwide_20261208",
+  "base": "Cellpose 3.1.1.1 nuclei",
+  "engine": "Erys/cellpose3 (subprocess, as proposers.nuclei_cp3)",
+  "input": "wide local contrast, nuclei bright: contrast.local_contrast(rgb, denoise=False) with CLIP=(-80,6), BG_SIGMA 60, LOCAL_SIGMA 40, MIN_SD 0.6; g=255*clip((z+8)/10,0,1); input = 255-g; channels [0,0]",
+  "eval": {
+    "diameter": 40,
+    "cellprob_threshold": -1,
+    "flow_threshold": 0.4
+  },
+  "training": {
+    "images": "14 finished adapt images of ODReview reference (12 with >=5 nuclei used), 367 nuclei incl. edge",
+    "epochs": 200,
+    "nimg_per_epoch": 40,
+    "lr": 0.005,
+    "weight_decay": 1e-05,
+    "time_s": "~700 on M3"
+  },
+  "adapt_3fold_heldout": {
+    "found": "270/354 (dark 237/274, pale 33/80)",
+    "false": 55,
+    "stock_same_input": "272/354, false 210"
+  },
+  "test": {
+    "found": "205/247 (dark 175/207, pale 30/40)",
+    "false": 79,
+    "stock_same_input": "180/247 (pale 29/40), false 173"
+  },
+  "wired_into_app": false,
+  "date": "2026-12-08"
+}

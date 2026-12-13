@@ -1,0 +1,71 @@
+ODReview – Nutzungsbedingungen
+
+Copyright (c) 2026 Finn Dreisigacker. Alle Rechte vorbehalten.
+
+1. Gegenstand
+ODReview ist proprietäre Software zur Auswertung mikroskopischer Bilder. Die
+Software und alle zugehörigen Dateien sind urheberrechtlich geschützt. Sie
+werden nicht verkauft, sondern zur Nutzung überlassen.
+
+2. Nutzungsrecht
+Die Nutzung ist nur mit einem gültigen, vom Rechteinhaber ausgestellten
+Lizenzkey erlaubt, nur durch die im Key genannte Arbeitsgruppe und nur für die
+Dauer seiner Gültigkeit. Das Recht ist einfach (nicht ausschließlich), nicht
+übertragbar und nicht unterlizenzierbar. Die Arbeitsgruppe darf die Software
+auf beliebig vielen eigenen Rechnern installieren.
+
+3. Nicht erlaubt
+Ohne ausdrückliche schriftliche Erlaubnis des Rechteinhabers ist es nicht
+gestattet,
+  a) die Software oder Teile davon an Dritte weiterzugeben, zu verkaufen, zu
+     vermieten oder öffentlich zugänglich zu machen,
+  b) Lizenzkeys an Dritte weiterzugeben,
+  c) die Software zu bearbeiten, zu dekompilieren, zu disassemblieren oder
+     anderweitig zu versuchen, den Quellcode zu gewinnen, soweit dies nicht
+     nach §§ 69d, 69e UrhG ausdrücklich erlaubt ist,
+  d) die Lizenzprüfung zu umgehen, zu entfernen oder zu verändern,
+  e) Urheberrechtsvermerke oder diese Bedingungen zu entfernen.
+
+4. Daten der Nutzenden
+Mit der Software erzeugte Daten (Bewertungen, Konturen, Messwerte, Exporte)
+gehören den Nutzenden und bleiben auch nach Ablauf der Lizenz lesbar und
+exportierbar. Bilder und Ergebnisse werden ausschließlich auf den eigenen
+Rechnern verarbeitet und nicht an den Rechteinhaber übertragen. Für die Suche
+nach Updates und das Laden von Programmpaketen und Modellen verbindet sich die
+Software mit öffentlichen Servern (z. B. GitHub, PyPI); dabei werden keine
+Bilder oder Ergebnisse gesendet.
+
+5. Kein Medizinprodukt
+ODReview ist ein Werkzeug für die Forschung. Es ist kein Medizinprodukt im
+Sinne der Verordnung (EU) 2017/745 und nicht für Diagnose, Therapie oder
+andere Entscheidungen über die Behandlung von Menschen bestimmt.
+Wissenschaftliche Ergebnisse sind von den Nutzenden selbst zu prüfen.
+
+6. Gewährleistung und Haftung
+Die Software wird in ihrem jeweiligen Zustand bereitgestellt. Der
+Rechteinhaber haftet unbeschränkt bei Vorsatz und grober Fahrlässigkeit, bei
+Verletzung von Leben, Körper oder Gesundheit, nach dem Produkthaftungsgesetz
+und bei arglistig verschwiegenen Mängeln. Bei leicht fahrlässiger Verletzung
+einer wesentlichen Vertragspflicht ist die Haftung auf den vorhersehbaren,
+typischerweise eintretenden Schaden begrenzt. Im Übrigen ist die Haftung
+ausgeschlossen, insbesondere für Datenverlust, soweit dieser durch
+regelmäßige Datensicherung vermeidbar gewesen wäre. Wird die Software
+unentgeltlich überlassen, gelten anstelle der beiden vorigen Sätze die
+gesetzlichen Haftungsmaßstäbe für unentgeltliche Überlassung (Haftung nur für
+Vorsatz und grobe Fahrlässigkeit).
+
+7. Ende der Lizenz
+Mit Ablauf des Lizenzkeys oder bei einem Verstoß gegen diese Bedingungen
+endet das Nutzungsrecht. Ansehen und Exportieren bereits erzeugter Daten
+bleiben möglich (siehe Nr. 4).
+
+8. Drittsoftware
+Enthaltene oder nachgeladene Drittsoftware (u. a. Python, Qt/PySide6,
+Cellpose, PyTorch, NumPy, InstanSeg) steht unter ihren eigenen Lizenzen. Diese
+bleiben unberührt und gehen diesen Bedingungen vor, soweit sie die
+Drittsoftware betreffen.
+
+9. Schlussbestimmungen
+Es gilt das Recht der Bundesrepublik Deutschland unter Ausschluss des
+UN-Kaufrechts. Ist eine Bestimmung unwirksam, bleiben die übrigen wirksam; an
+die Stelle der unwirksamen tritt die gesetzliche Regelung.

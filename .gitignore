@@ -66,8 +66,12 @@ run_erys.command
 !assets/*.ico
 tests/_out/
 
-# packages + Cellpose model kept for offline installs (install.command)
-vendor/
+# packages + Cellpose model kept for offline installs (install.command); the ft weights
+# (26 MB) are tracked: every release and the Windows build need them.
+vendor/*
+!vendor/models/
+vendor/models/*
+!vendor/models/cellpose3_finetuned/
 install.log
 
 # Beads / Dolt files (added by bd init)

@@ -41,7 +41,8 @@ def check_python() -> None:
 
 PACKAGES = [("numpy", "numpy"), ("scipy", "scipy"), ("pandas", "pandas"), ("skimage", "scikit-image"),
             ("PIL", "pillow"), ("tifffile", "tifffile"), ("matplotlib", "matplotlib"), ("openpyxl", "openpyxl"),
-            ("torch", "torch"), ("cellpose", "cellpose"), ("instanseg", "instanseg-torch"), ("PySide6", "PySide6-Essentials")]
+            ("torch", "torch"), ("cellpose", "cellpose"), ("instanseg", "instanseg-torch"), ("PySide6", "PySide6-Essentials"),
+            ("cryptography", "cryptography")]
 
 
 def check_packages() -> bool:
