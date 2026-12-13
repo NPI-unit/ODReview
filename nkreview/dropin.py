@@ -112,7 +112,7 @@ def _selftest() -> None:
         assert folders_to_link([d / "new" / "sub", d / "new"], []) == [d / "new"]
         (d / "study" / "loose.jpg").write_bytes(b"old")
         plan, skipped = copy_plan(drop, d / "study")
-        assert sorted(str(dst.relative_to(d)) for _, dst in plan) == ["study/new/a.tif", "study/new/sub/b.png"]
+        assert sorted(dst.relative_to(d).as_posix() for _, dst in plan) == ["study/new/a.tif", "study/new/sub/b.png"]
         assert skipped == [d / "loose.jpg"]
 
 

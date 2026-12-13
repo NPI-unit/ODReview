@@ -3,6 +3,7 @@
 Run: QT_QPA_PLATFORM=offscreen .venv/bin/python tests/test_review_ui.py
 """
 
+import helpers  # noqa: F401,E402  (first: temp HOME/APPDATA, Qt offscreen; never the real app data)
 import os
 import sys
 from pathlib import Path

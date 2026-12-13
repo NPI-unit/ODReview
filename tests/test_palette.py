@@ -5,6 +5,7 @@ Run: QT_QPA_PLATFORM=offscreen .venv/bin/python tests/test_palette.py
 
 from __future__ import annotations
 
+import helpers  # noqa: F401,E402  (first: temp HOME/APPDATA, Qt offscreen; never the real app data)
 import sys
 from pathlib import Path
 

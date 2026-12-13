@@ -4,6 +4,7 @@ subjects held back, by subject, never trained on.
 Run: .venv/bin/python tests/test_checker_data.py
 """
 
+import helpers  # noqa: F401,E402  (first: temp HOME/APPDATA, Qt offscreen; never the real app data)
 import json
 import os
 import sys

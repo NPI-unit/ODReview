@@ -7,11 +7,10 @@ from helpers import circle, ellipse, settle, synthetic_image, temp_study
 
 
 def test_home_is_not_the_real_one():
-    import pwd
-    real = pwd.getpwuid(os.getuid()).pw_dir
-    assert Path(os.environ["HOME"]) != Path(real)
+    import tempfile
     from nkreview.paths import app_support_dir
-    assert not str(app_support_dir()).startswith(real + "/Library")
+    tmp = Path(tempfile.gettempdir()).resolve()
+    assert tmp in app_support_dir().resolve().parents, app_support_dir()
 
 
 def test_shapes_and_study():

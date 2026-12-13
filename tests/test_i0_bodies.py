@@ -4,6 +4,7 @@ pale candidates and dark spots of the contrast image; stored or hand-set fields 
 Run: .venv/bin/python tests/test_i0_bodies.py
 """
 
+import helpers  # noqa: F401,E402  (first: temp HOME/APPDATA, Qt offscreen; never the real app data)
 import os
 import sys
 import tempfile

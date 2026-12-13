@@ -4,6 +4,7 @@
 Run: .venv/bin/python tests/test_study_trail.py
 """
 
+import helpers  # noqa: F401,E402  (first: temp HOME/APPDATA, Qt offscreen; never the real app data)
 import io
 import os
 import sys

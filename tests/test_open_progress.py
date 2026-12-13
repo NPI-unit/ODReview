@@ -4,6 +4,7 @@ counts the images it finds and can be cancelled; the old study stays when cancel
 Run: .venv/bin/python tests/test_open_progress.py
 """
 
+import helpers  # noqa: F401,E402  (first: temp HOME/APPDATA, Qt offscreen; never the real app data)
 import os
 import sys
 import tempfile

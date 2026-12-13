@@ -3,6 +3,7 @@
 Run: .venv/bin/python tests/test_comments.py
 """
 
+import helpers  # noqa: F401,E402  (first: temp HOME/APPDATA, Qt offscreen; never the real app data)
 import sys
 from pathlib import Path
 

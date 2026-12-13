@@ -15,7 +15,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 if not os.environ.get("NKREVIEW_TEST_HOME"):
-    os.environ["NKREVIEW_TEST_HOME"] = os.environ["HOME"] = tempfile.mkdtemp()
+    _home = tempfile.mkdtemp()
+    # Windows keeps app data in APPDATA, not under HOME (nkreview/paths.py): all of them go.
+    for _k in ("NKREVIEW_TEST_HOME", "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME"):
+        os.environ[_k] = _home
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import numpy as np  # noqa: E402

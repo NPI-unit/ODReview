@@ -1,5 +1,6 @@
 """Workflow chain: seven stations over the study's graph (spec 003 §8, research R10/R11)."""
 
+import helpers  # noqa: F401,E402  (first: temp HOME/APPDATA, Qt offscreen; never the real app data)
 import json
 import sys
 from pathlib import Path

@@ -4,6 +4,7 @@ first then the pale ones (dashed from the start), Enter asks for missed nuclei b
 Run: QT_QPA_PLATFORM=offscreen .venv/bin/python tests/test_review_flow.py
 """
 
+import helpers  # noqa: F401,E402  (first: temp HOME/APPDATA, Qt offscreen; never the real app data)
 import os
 import sys
 import tempfile

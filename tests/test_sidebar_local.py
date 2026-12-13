@@ -4,6 +4,7 @@ and the main window follows at once.
 Run: QT_QPA_PLATFORM=offscreen .venv/bin/python tests/test_sidebar_local.py
 """
 
+import helpers  # noqa: F401,E402  (first: temp HOME/APPDATA, Qt offscreen; never the real app data)
 import json
 import os
 import sys

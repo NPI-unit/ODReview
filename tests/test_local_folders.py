@@ -4,6 +4,7 @@ at their own copy; the study file's folders are only the first guess.
 Run: .venv/bin/python tests/test_local_folders.py
 """
 
+import helpers  # noqa: F401,E402  (first: temp HOME/APPDATA, Qt offscreen; never the real app data)
 import json
 import os
 import sys

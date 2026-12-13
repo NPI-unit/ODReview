@@ -1,5 +1,6 @@
 """Cache and worker on the study's model list (plan task 3)."""
 
+import helpers  # noqa: F401,E402  (first: temp HOME/APPDATA, Qt offscreen; never the real app data)
 import sys
 import tempfile
 from dataclasses import replace

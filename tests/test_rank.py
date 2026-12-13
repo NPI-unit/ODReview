@@ -1,5 +1,6 @@
 """Merging models in rank order and splitting into rounds (plan task 2, research R4/R6)."""
 
+import helpers  # noqa: F401,E402  (first: temp HOME/APPDATA, Qt offscreen; never the real app data)
 import sys
 from pathlib import Path
 

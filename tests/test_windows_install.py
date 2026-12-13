@@ -1,5 +1,6 @@
 """install.bat stays installable: CRLF + ASCII, the Windows versions are the Mac's tested ones.
 Run: .venv/bin/python tests/test_windows_install.py"""
+import helpers  # noqa: F401,E402  (first: temp HOME/APPDATA, Qt offscreen; never the real app data)
 import re
 from pathlib import Path
 

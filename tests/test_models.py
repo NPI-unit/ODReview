@@ -1,5 +1,6 @@
 """Model registry and catalogue (Segmentation station, plan task 1)."""
 
+import helpers  # noqa: F401,E402  (first: temp HOME/APPDATA, Qt offscreen; never the real app data)
 import sys
 import tempfile
 from pathlib import Path

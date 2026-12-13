@@ -1,5 +1,6 @@
 """Radial profile and knee (spec 003 §2a, research R15)."""
 
+import helpers  # noqa: F401,E402  (first: temp HOME/APPDATA, Qt offscreen; never the real app data)
 import sys
 from pathlib import Path
 

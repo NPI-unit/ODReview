@@ -1,5 +1,6 @@
 """Measurement catalogue (spec 003, US2): each module on known shapes; OD as today."""
 
+import helpers  # noqa: F401,E402  (first: temp HOME/APPDATA, Qt offscreen; never the real app data)
 import math
 import sys
 from pathlib import Path

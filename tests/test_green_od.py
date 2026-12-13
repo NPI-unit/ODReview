@@ -4,6 +4,7 @@ does not. A study can measure its grey OD from green, and the view menu then say
 Run: .venv/bin/python tests/test_green_od.py
 """
 
+import helpers  # noqa: F401,E402  (first: temp HOME/APPDATA, Qt offscreen; never the real app data)
 import os
 import sys
 import tempfile

@@ -4,6 +4,7 @@ tests/fixtures/v1 holds real 0.11 review files. Each one is loaded, saved (now s
 original in backup-0.11/), and loaded again: everything the app reads must be the same.
 """
 
+import helpers  # noqa: F401,E402  (first: temp HOME/APPDATA, Qt offscreen; never the real app data)
 import copy
 import json
 import shutil
