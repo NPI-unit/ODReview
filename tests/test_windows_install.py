@@ -24,6 +24,8 @@ def test_constraints_follow_the_mac_lock():
     assert f"torch=={mac['torch']}" in bat and f"torchvision=={mac['torchvision']}" in bat
     ci = (ROOT / ".github" / "workflows" / "windows-build.yml").read_text("utf-8")
     assert f"torch=={mac['torch']}" in ci and f"torchvision=={mac['torchvision']}" in ci
+    for iss in re.findall(r"installer/windows/\S+\.iss", ci):
+        assert (ROOT / iss).is_file(), iss
 
 
 if __name__ == "__main__":

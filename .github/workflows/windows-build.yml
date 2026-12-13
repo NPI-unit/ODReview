@@ -60,7 +60,7 @@ jobs:
           path: dist/ODReview-*-windows.zip
           retention-days: 30
 
-      # The setup wizard (installer/windows/nkreview.iss) packs the staged
+      # The setup wizard (installer/windows/odreview.iss) packs the staged
       # release folder build/release/ODReview plus a private Python 3.12:
       # the NuGet package "python" (3.12.10 is the last 3.12 with Windows
       # binaries). Its own artifact.
@@ -85,7 +85,7 @@ jobs:
             if ($LASTEXITCODE) { exit 1 }
           }
           $ver = python -c "import re, pathlib; print(re.search(r'__version__ = .(.+).', pathlib.Path('nkreview/__init__.py').read_text()).group(1))"
-          & $iscc /Q "/DAppVersion=$ver" installer/windows/nkreview.iss
+          & $iscc /Q "/DAppVersion=$ver" installer/windows/odreview.iss
           if ($LASTEXITCODE) { exit 1 }
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
