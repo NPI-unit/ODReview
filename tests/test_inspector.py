@@ -63,10 +63,12 @@ def test_label_click_emits_and_second_click_clears():
     assert got == [("ki67", "pos"), ("ki67", "")]
 
 
-def test_rule_proposal_is_preselected():
+def test_rule_proposal_is_marked_not_chosen():
+    """Finn 2026-12-13: a proposal is shown (dashed), only a click decides."""
     p = CellPanel(); p.configure(["od_mean"], [KI67])
     p.show_cell(ROW, {}, s=settings(), chosen={}, proposed={"ki67": "neg"})
-    assert p.segments["ki67"]["neg"].isChecked() and not p.segments["ki67"]["pos"].isChecked()
+    assert not p.segments["ki67"]["neg"].isChecked() and p.segments["ki67"]["neg"].property("proposed")
+    assert not p.segments["ki67"]["pos"].property("proposed")
 
 
 def test_blind_hides_values_keeps_labels():

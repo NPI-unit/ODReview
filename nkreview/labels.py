@@ -38,6 +38,15 @@ def groups(study) -> list[dict]:
     return out
 
 
+# Columns the analysis puts on every row (not a measure module): a rule may use them directly.
+ROW_MEASURES = {"od_foxp3": "FoxP3 OD", "od_dab": "DAB OD"}
+
+
+def rule_inputs(row: dict, values: dict) -> dict:
+    """What a rule reads for one object: the module measures, plus the row's OD columns."""
+    return {"od_mean": row.get("od"), **{k: row.get(k) for k in ROW_MEASURES}, **values}
+
+
 def rule_value(group: dict, values: dict) -> str | None:
     """Class the rule proposes for an object's measures (column → value); None without a rule,
     without the measure, or below the lowest bound."""
@@ -65,7 +74,7 @@ def validate(group: dict, enabled: list[str]) -> list[str]:
         from .measures import REGISTRY
         # a module's columns start with its key (area → area_um2, od_mean → od_mean)
         owner = next((k for k in REGISTRY if rule["measure"].startswith(k)), None)
-        if owner is None or owner not in enabled:
+        if rule["measure"] not in ROW_MEASURES and (owner is None or owner not in enabled):
             out.append(f"the rule of “{group.get('label')}” needs the measure {rule['measure']}")
         mins = [b["min"] for b in rule["bounds"] if b.get("min") is not None]
         if mins != sorted(mins):

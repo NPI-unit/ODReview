@@ -24,14 +24,16 @@ from dataclasses import dataclass
 import numpy as np
 from scipy import ndimage as ndi
 
-from .state import GRAY_WEIGHTED, Settings
+from .state import GRAY_GREEN, GRAY_WEIGHTED, Settings
 
 PROFILE_RINGS = 5
 
 
 def gray_image(img: np.ndarray, mode: str) -> np.ndarray:
     rgb = img[..., :3].astype(np.float32)
-    if mode == GRAY_WEIGHTED:
+    if mode == GRAY_GREEN:
+        g = rgb[..., 1]
+    elif mode == GRAY_WEIGHTED:
         g = rgb[..., 0] * 0.299 + rgb[..., 1] * 0.587 + rgb[..., 2] * 0.114
     else:
         g = rgb.mean(axis=-1)

@@ -142,7 +142,7 @@ def measure_rows(study: Study, info: ImageInfo, img: np.ndarray, res: ImageResul
         for g in groups:
             if g["applies_to"] != "object":
                 continue
-            r[f"{g['key']}_rule"] = lb.rule_value(g, vals)
+            r[f"{g['key']}_rule"] = lb.rule_value(g, lb.rule_inputs(r, vals))
             r.update(_entry_cols(g["key"], j["labels"].get(g["key"], {}).get(str(cid))))
         r.update(_entry_cols("exists", j["labels"].get("exists", {}).get(str(cid))))
     q = j["image_labels"].get("quality")

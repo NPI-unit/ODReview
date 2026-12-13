@@ -30,7 +30,8 @@ MEASURE_GROUPS = (("Shape", ("area", "diameter_eq", "perimeter", "radius_eq", "a
                   ("Edge", ("radial_rim",)))
 SHORT = {"area": "Area", "diameter_eq": "Diameter", "perimeter": "Perimeter", "radius_eq": "Radius",
          "axis_major": "Long axis", "axis_minor": "Short axis", "circularity": "Roundness", "solidity": "Solidity",
-         "od_mean": "OD (mean)", "od_sum": "OD (integrated)", "intensity": "Brightness", "radial_rim": "Knee"}
+         "od_mean": "OD (mean)", "od_sum": "OD (integrated)", "intensity": "Brightness", "radial_rim": "Knee",
+         "od_foxp3": "FoxP3 OD", "od_dab": "DAB OD"}
 COLUMN_OF = {"diameter_eq": "diameter", "radius_eq": "radius", "radial_rim": "rim"}
 RESULT_STATIONS = ("detect", "measure")
 
@@ -1097,7 +1098,7 @@ class StationView(QWidget):
             s.valueChanged.connect(self._measure_changed)
         self.action.group.buttonToggled.connect(lambda *_: self._update_warn())
         from ..od import STAIN_PRESETS
-        from ..state import (GRAY_MEAN, GRAY_WEIGHTED, I0_ABSOLUTE, I0_LOCAL, I0_PER_CELL, I0_PER_IMAGE,
+        from ..state import (GRAY_GREEN, GRAY_MEAN, GRAY_WEIGHTED, I0_ABSOLUTE, I0_LOCAL, I0_PER_CELL, I0_PER_IMAGE,
                              I0_RELATIVE, OD_DAB, OD_GREY)
         s = w.settings
         self.left.addWidget(_section("Optical density"))
@@ -1118,7 +1119,7 @@ class StationView(QWidget):
         self.left.addWidget(_field("Fields", self.i0_fields))
         self.left.addWidget(_field("Check", self.i0_check))
         self.left.addWidget(_field("Allowed deviation", self.i0_rel))
-        self.gray = _combo([(GRAY_MEAN, "(R+G+B)/3"), (GRAY_WEIGHTED, "Weighted RGB")], s.gray_mode)
+        self.gray = _combo([(GRAY_MEAN, "(R+G+B)/3"), (GRAY_WEIGHTED, "Weighted RGB"), (GRAY_GREEN, "Green channel")], s.gray_mode)
         self.fsize = QSpinBox(minimum=3, maximum=31, singleStep=2, value=s.i0_field_size, suffix=" px")
         self.rin = QSpinBox(minimum=1, maximum=200, value=s.i0_ring_inner, suffix=" px")
         self.rout = QSpinBox(minimum=2, maximum=400, value=s.i0_ring_outer, suffix=" px")

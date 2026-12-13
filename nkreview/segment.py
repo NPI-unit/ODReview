@@ -246,8 +246,7 @@ def _same_params(info: dict, p: CellposeParams) -> bool:
     return all(info.get(k, getattr(default, k)) == v for k, v in asdict(p).items() if k != "models_key")
 
 
-@functools.lru_cache(maxsize=4096)
-def _camera_xmp_cached(image: Path, _stamp: tuple) -> tuple[float, str]:
+def _read_camera_xmp(image: Path) -> tuple[float, str]:
     """(µm/px, objective) the camera wrote into the TIFF (Jenoptik GRYPHAX XMP:
     UmPerPixX, aux:Lens); (0.0, "") when the file has none."""
     import re
@@ -262,12 +261,51 @@ def _camera_xmp_cached(image: Path, _stamp: tuple) -> tuple[float, str]:
     return (float(px[1]) if px else 0.0), (lens[1].strip().replace(",", ".").replace("x", "×") if lens else "")
 
 
+# path -> [mtime_ns, size, µm/px, objective]: kept on disk, so a study on a slow drive does not
+# open every TIFF again at each start (Forte: 331 s of 374 s). Shared across studies, never on the image drive.
+_CAMERA: dict = {}
+_CAMERA_STATE = {"loaded": False, "new": 0}
+
+
+def _camera_file() -> Path:
+    from .paths import app_support_dir
+    return app_support_dir() / "camera_meta.json"
+
+
+def save_camera_cache() -> None:
+    if not _CAMERA_STATE["new"]:
+        return
+    try:
+        f = _camera_file(); tmp = f.with_suffix(".tmp")
+        tmp.write_text(json.dumps(_CAMERA), "utf-8"); tmp.replace(f)
+        _CAMERA_STATE["new"] = 0
+    except OSError:
+        pass                                # only a speed-up: next start reads the files again
+
+
 def _camera_xmp(image: Path) -> tuple[float, str]:
     try:
         st = image.stat()
     except OSError:
         return 0.0, ""
-    return _camera_xmp_cached(image, (st.st_mtime_ns, st.st_size))   # a rewritten file is read again
+    if not _CAMERA_STATE["loaded"]:
+        _CAMERA_STATE["loaded"] = True
+        try:
+            _CAMERA.update(json.loads(_camera_file().read_text("utf-8")))
+        except (OSError, ValueError):
+            pass
+        import atexit
+        atexit.register(save_camera_cache)
+    k = str(image)
+    hit = _CAMERA.get(k)
+    if hit and hit[0] == st.st_mtime_ns and hit[1] == st.st_size:    # a rewritten file is read again
+        return hit[2], hit[3]
+    px, lens = _read_camera_xmp(image)
+    _CAMERA[k] = [st.st_mtime_ns, st.st_size, px, lens]
+    _CAMERA_STATE["new"] += 1
+    if _CAMERA_STATE["new"] >= 500:
+        save_camera_cache()
+    return px, lens
 
 
 def image_pixel_size(image: Path) -> float:

@@ -28,6 +28,7 @@ def _write_json(path: Path, data: dict) -> None:
 
 GRAY_MEAN = "mean"              # ImageJ default: (R+G+B)/3
 GRAY_WEIGHTED = "weighted"      # ImageJ "Weighted RGB conversions": 0.299/0.587/0.114
+GRAY_GREEN = "green"            # green channel only: no red/blue refraction seam (Forte NK)
 I0_ABSOLUTE = "absolut"
 I0_RELATIVE = "relativ"
 I0_LOCAL = "lokal"              # the fields of a cell must agree within ± i0_rel_pct
@@ -246,7 +247,8 @@ def move_image(folder: Path, image: Path, new_folder: Path, new_image: Path) -> 
         shutil.move(str(bak), str(cache_dir(new_folder) / BACKUP_DIR / f"{new}_review.json"))
 
 
-def list_images(folder: Path) -> list[Path]:
+def list_images(folder: Path, found=None) -> list[Path]:
+    """`found(path)` is told of each image; when it returns True the search stops there."""
     folder = Path(folder).resolve()
     out = []
     for p in sorted(folder.rglob("*")):
@@ -255,6 +257,8 @@ def list_images(folder: Path) -> list[Path]:
             continue
         if p.is_file() and p.suffix.lower() in IMG_EXTS and not p.name.startswith("."):
             out.append(p)
+            if found is not None and found(p):
+                break
     return out
 
 

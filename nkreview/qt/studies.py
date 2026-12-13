@@ -25,7 +25,7 @@ from .cellpanel import Fold
 from .style import T
 from ..od import FOXP3_PRESET, STAIN_PRESETS
 from ..state import (
-    GRAY_MEAN, GRAY_WEIGHTED, I0_ABSOLUTE, I0_LOCAL, I0_PER_CELL, I0_PER_IMAGE, I0_RELATIVE, IMG_EXTS, OD_DAB,
+    GRAY_GREEN, GRAY_MEAN, GRAY_WEIGHTED, I0_ABSOLUTE, I0_LOCAL, I0_PER_CELL, I0_PER_IMAGE, I0_RELATIVE, IMG_EXTS, OD_DAB,
     OD_GREY, Settings,
     list_images,
 )
@@ -372,6 +372,8 @@ class StudyPicker(QDialog):
             return
         try:
             st.path.unlink()
+            import datetime
+            print(f"studies: deleted by hand {datetime.datetime.now():%Y-%m-%d %H:%M:%S}: {st.path.name}", flush=True)
         except OSError as e:
             QMessageBox.warning(self, "Delete study", f"Could not delete: {e}")
         self._fill()
@@ -659,6 +661,7 @@ class StudyForm:
     def _build_measure_widgets(self) -> None:
         self.m_gray = QComboBox(); self.m_gray.addItem("(R+G+B)/3 – ImageJ default", GRAY_MEAN)
         self.m_gray.addItem("weighted 0.299/0.587/0.114", GRAY_WEIGHTED)
+        self.m_gray.addItem(tr("green channel only (no red/blue seam)"), GRAY_GREEN)
         self.m_stain = QComboBox()
         for name in STAIN_PRESETS:
             self.m_stain.addItem(name, name)
@@ -834,7 +837,7 @@ class StudyForm:
         self.m_imin.setEnabled(mode == I0_ABSOLUTE); self.m_imax.setEnabled(mode == I0_ABSOLUTE)
 
     def _fill_measure(self, s: Settings) -> None:
-        self.m_gray.setCurrentIndex(0 if s.gray_mode == GRAY_MEAN else 1)
+        self.m_gray.setCurrentIndex(max(0, self.m_gray.findData(s.gray_mode)))
         self.m_stain.setCurrentIndex(max(0, self.m_stain.findData(s.stain_preset)))
         self.m_mainod.setCurrentIndex(max(0, self.m_mainod.findData(s.main_od)))
         self._stain_mode()

@@ -594,6 +594,15 @@ DE = {
     "discarded": "verworfen",
     "Show the inspector": "Inspektor zeigen",
     "Hide the inspector": "Inspektor ausblenden",
+    "Proposed": "Vorgeschlagen",
+    "Proposed: {m} {v} ≥ {b}": "Vorgeschlagen: {m} {v} ≥ {b}",
+    "Proposed: {m} {v} < {b}": "Vorgeschlagen: {m} {v} < {b}",
+    "FoxP3 OD": "FoxP3-OD",
+    "DAB OD": "DAB-OD",
+    "Opening {name}": "{name} wird geöffnet",
+    "Looking for images … {n} found": "Suche Bilder … {n} gefunden",
+    "Checking {i} of {n}": "Prüfe {i} von {n}",
+    "green channel only (no red/blue seam)": "nur grüner Kanal (ohne roten/blauen Saum)",
 }
 
 TABLES = {"de": DE}

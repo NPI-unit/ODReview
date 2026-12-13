@@ -355,6 +355,7 @@ QPushButton#labelSegment {{ border: none; border-radius: 5px; min-height: 24px; 
 QPushButton#labelSegment:hover {{ background: {T['hover']}; }}
 QPushButton#labelSegment:checked {{ background: {T['panel_bg']}; color: {T['fg']}; font-weight: 600;
     border: 1px solid {T['border']}; }}
+QPushButton#labelSegment[proposed="true"] {{ border: 1px dashed {T['accent_primary']}; color: {T['fg']}; }}
 QFrame#labelsBox {{ border-top: 1px solid {T['border']}; }}
 #settingsBar {{ background: {T['sidebar_bg']}; border-bottom: 1px solid {T['border']}; }}
 QToolButton#paneButton {{ border: none; border-radius: 6px; padding: 4px 12px; color: {T['fg_secondary']}; }}
@@ -397,6 +398,7 @@ QFrame#settingsFooter {{ background: {T['panel_bg']}; border-top: 1px solid {T['
 QLabel#checkLine {{ color: {T['state_finished']}; background: {_mix(T['panel_bg'], T['state_finished'], 0.10)};
     border-radius: 8px; padding: 8px 10px; }}
 QLabel#checkLine[bad="true"] {{ color: {T['accent_warn']}; background: {_mix(T['panel_bg'], T['accent_warn'], 0.10)}; }}
+QFrame#openingOverlay {{ background: {T['bg']}; }}
 QFrame#studyCard {{ background: {T['panel_bg']}; border: 1px solid {T['border']}; border-radius: 14px; }}
 QFrame#studyCard[selected="true"] {{ border: 2px solid {T['accent_primary']}; }}
 QLabel#lastOpened {{ color: {T['accent_primary']}; font-size: 11px; }}

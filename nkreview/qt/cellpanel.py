@@ -332,7 +332,7 @@ class CellPanel(QWidget):
             w = self.labels_l.takeAt(0).widget()
             if w:
                 w.setParent(None); w.deleteLater()           # gone now, not at the next idle loop
-        self.segments = {}
+        self.segments, self.proposal_note = {}, {}
         for g in self.groups:
             head = QHBoxLayout()
             head.addWidget(QLabel(g["label"], objectName="caption")); head.addStretch(1)
@@ -345,7 +345,8 @@ class CellPanel(QWidget):
                 b.clicked.connect(lambda on, gk=g["key"], ck=c["key"]: self._click(gk, ck, on))
                 rl.addWidget(b, 1); self.segments[g["key"]][c["key"]] = b
             box = QWidget(); bl = QVBoxLayout(box); bl.setContentsMargins(0, 0, 0, 0); bl.setSpacing(6)
-            bl.addLayout(head); bl.addWidget(row)
+            note = QLabel("", objectName="caption"); note.hide(); self.proposal_note[g["key"]] = note
+            bl.addLayout(head); bl.addWidget(row); bl.addWidget(note)
             self.labels_l.addWidget(box)
         self.labels_box.setVisible(bool(self.groups))
 
@@ -355,11 +356,35 @@ class CellPanel(QWidget):
                 b.setChecked(False)
         self.picked.emit(group, cls if on else "")
 
-    def _set_labels(self, chosen: dict, proposed: dict) -> None:
+    def _set_labels(self, chosen: dict, proposed: dict, values: dict | None = None) -> None:
+        """A decision is checked; a proposal without a decision only gets a dashed frame and a note
+        (Finn 2026-12-13: proposal and confirmation; only what is decided counts)."""
         for g, segs in self.segments.items():
-            pick = chosen.get(g) or proposed.get(g)
+            pick, prop = chosen.get(g), (None if chosen.get(g) else proposed.get(g))
             for k, b in segs.items():
                 b.setChecked(k == pick)
+                b.setProperty("proposed", k == prop)
+                b.style().unpolish(b); b.style().polish(b)
+            note = self.proposal_note.get(g)
+            if note is not None:
+                note.setVisible(prop is not None)
+                if prop is not None:
+                    note.setText(self._proposal_text(g, prop, values or {}))
+
+    def _proposal_text(self, group: str, cls: str, values: dict) -> str:
+        from ..labels import ROW_MEASURES
+        g = next((x for x in self.groups if x["key"] == group), {})
+        rule = g.get("rule") or {}
+        meas = rule.get("measure", "")
+        v = values.get(meas)
+        bound = next((b.get("min") for b in rule.get("bounds", []) if b["class"] == cls), None)
+        name = tr(ROW_MEASURES.get(meas, meas))
+        if v is None:
+            return tr("Proposed")
+        if bound is not None:
+            return tr("Proposed: {m} {v} ≥ {b}", m=name, v=f"{v:.2f}", b=f"{bound:g}")
+        lows = [b.get("min") for b in rule.get("bounds", []) if b.get("min") is not None]
+        return tr("Proposed: {m} {v} < {b}", m=name, v=f"{v:.2f}", b=f"{min(lows):g}") if lows else tr("Proposed")
 
     def _clear_rest(self) -> None:
         while self.rest.count():
@@ -380,7 +405,7 @@ class CellPanel(QWidget):
         fg, bg = status_colors(state_of(row))
         self.badge.setText(tr(STATUS_TEXT[state_of(row)]))
         self.badge.setStyleSheet(f"color:{fg};background:{bg};border-radius:5px;padding:2px 8px;font-weight:600;")
-        self._set_labels(chosen or {}, proposed or {})
+        self._set_labels(chosen or {}, proposed or {}, {**(row or {}), **(values or {})})
         od, rim = self.od_study, "radial_rim" in self.measures
         lines = [] if blind else value_lines(self.measures, values)
         if blind:

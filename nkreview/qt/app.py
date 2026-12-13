@@ -12,6 +12,7 @@ import datetime
 import gc
 import json
 import sys
+import time
 from pathlib import Path
 
 import numpy as np
@@ -305,6 +306,8 @@ class MainWindow(QMainWindow):
         self.pane_labels = [QLabel("", v.viewport(), objectName="paneLabel") for v in (self.view, self.view2)]
         for lb in self.pane_labels:
             lb.move(10, 10); lb.hide()
+        from .opening import OpeningOverlay
+        self.opening = OpeningOverlay(self)
         self.banner = QLabel("", objectName="banner"); self.banner.setWordWrap(True)
         centre = QFrame(objectName="surface"); outer = QHBoxLayout(centre)
         outer.setContentsMargins(1, 1, 1, 1); outer.setSpacing(0)
@@ -621,14 +624,64 @@ class MainWindow(QMainWindow):
             if fresh is not None and fresh.to_dict() != self.study.to_dict():
                 self.open_study(fresh)
 
+    OPEN_DELAY = 0.4        # s: a study that opens faster never shows the progress
+
+    def _scan_images(self, study: Study) -> list | None:
+        """The study's images, searched off the GUI thread while the window shows how many it found.
+        None = cancelled."""
+        import threading
+        ov = self.opening
+        ov.start(study.name)
+        st = {"n": 0, "where": "", "out": None, "err": None}
+
+        def found(p):
+            st["n"] += 1; st["where"] = str(Path(p).parent.name)
+            return ov.cancelled
+
+        def run():
+            try:
+                st["out"] = study.images(found=found)
+            except Exception as e:          # handed to the GUI thread below
+                st["err"] = e
+        t = threading.Thread(target=run, daemon=True); t.start()
+        t0 = time.monotonic()
+        while t.is_alive():
+            if not ov.isVisible() and time.monotonic() - t0 > self.OPEN_DELAY:
+                ov.show_over()
+            if ov.isVisible():
+                ov.scanning(st["n"], st["where"])
+            QApplication.processEvents(); time.sleep(0.02)
+        if st["err"] is not None:
+            ov.hide(); raise st["err"]
+        if ov.cancelled:
+            ov.hide(); return None
+        return st["out"]
+
     def open_study(self, study: Study) -> None:
+        if getattr(self, "_opening", False):
+            return                          # a click while one opens
+        self._opening = True
+        try:
+            images = self._scan_images(study)
+            if images is None:              # cancelled: the old study stays; none open = choose one
+                if self.study is None:
+                    QTimer.singleShot(0, self.choose_study)
+                return
+            self._open_study(study, images)
+            from ..segment import save_camera_cache
+            save_camera_cache()                 # objectives read while opening: not again next start
+        finally:
+            self._opening = False; self.opening.hide()
+
+    def _open_study(self, study: Study, images: list) -> None:
         self.study = study
         self.noun = "Nucleus" if study.target == TARGET_NUCLEUS else "Cell"
         self.panel.configure(study.measures, [g for g in study.label_groups if g.get("applies_to") == "object"])
         self._label_keys()
         self._legend_field.setText("I₀ fields 1–3 of this image" if study.settings.i0_scope == I0_PER_IMAGE
                                    else "I₀ fields 1–3 of the selected")
-        self.images = study.images()
+        self.images = images
+        self._name_views()
         self.failed.clear(); self.running.clear()
         self.idx = -1
         _remember(study=study.file)
@@ -776,7 +829,10 @@ class MainWindow(QMainWindow):
         shown = []
         now = self._workflow_now()
         self._reviewed = set()
+        ov = self.opening
         for i, info in enumerate(self.images):
+            if ov.isVisible() and i % 200 == 0:
+                ov.checking(i, len(self.images)); QApplication.processEvents()
             state, noted, old = self._filter_state(i, now)
             if state == "finished":
                 self._reviewed.add(i)
@@ -1143,8 +1199,23 @@ class MainWindow(QMainWindow):
         finally:
             self._linking = False
 
-    def _label_panes(self) -> None:
+    def _view_names(self) -> dict:
+        """VIEWS, with "Grey OD" called "Green OD" when the study measures the green channel."""
+        from ..state import GRAY_GREEN
         names = dict(VIEWS)
+        if self.study is not None and self.study.settings.gray_mode == GRAY_GREEN:
+            names["gray"] = "Green OD"
+        return names
+
+    def _name_views(self) -> None:
+        names = self._view_names()
+        for i in range(self.view_combo.count()):
+            self.view_combo.setItemText(i, names[self.view_combo.itemData(i)])
+        for i in range(self.split_combo.count()):
+            self.split_combo.setItemText(i, f"Right: {names[self.split_combo.itemData(i)]}")
+
+    def _label_panes(self) -> None:
+        names = self._view_names()
         for lb, mode in zip(self.pane_labels, (self.view_mode, self.split_combo.currentData())):
             lb.setText(names.get(mode, mode)); lb.adjustSize(); lb.setVisible(self.split_on)
 
@@ -1197,13 +1268,13 @@ class MainWindow(QMainWindow):
             self.panel.show_cell(None, {})
             return
         self.b_discard.setText("Restore (X)" if r["status"] == "discarded" else "Discard (X)")
-        from ..labels import rule_value
+        from ..labels import rule_inputs, rule_value
         from ..objects import object_label
         blind = self._blind()
         values = {} if blind else self._object_values(r)
         groups = [g for g in self.study.label_groups if g.get("applies_to") == "object"]
         chosen = {g["key"]: object_label(self.review.labels, g["key"], r["cell"]) for g in groups}
-        proposed = {} if blind else {g["key"]: rule_value(g, {"od_mean": r.get("od"), **values}) for g in groups}
+        proposed = {} if blind else {g["key"]: rule_value(g, rule_inputs(r, values)) for g in groups}
         self.panel.show_cell(r, values, self.result.cells.get(r["cell"]), self.result.gray,
                              self.result.labels, self.study.settings, knee=self._knee_of(r), blind=blind,
                              chosen=chosen, proposed=proposed)

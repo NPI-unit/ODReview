@@ -551,9 +551,10 @@ class Study:
             self.settings.max_cell_area = 0
 
     # ── images ───────────────────────────────────────────
-    def images(self) -> list[ImageInfo]:
+    def images(self, found=None) -> list[ImageInfo]:
+        """`found(path)`: told of each image found; True stops the search (see list_images)."""
         out = []
-        found = [(Path(f), p) for f in self.folders if Path(f).is_dir() for p in list_images(Path(f))]
+        found = [(Path(f), p) for f in self.folders if Path(f).is_dir() for p in list_images(Path(f), found)]
         known = slot_values([p.name for _, p in found], self.delimiters, self.roles)
         for folder, p in found:
             meta = parse_name(p.name, self.delimiters, self.roles, known)
@@ -641,9 +642,30 @@ def template_file_for(name: str) -> Path:
     return templates_dir() / f"{_slug(name)}.json"
 
 
+def _trail_vanished(d: Path, now: set[str]) -> None:
+    """Writes to the log (print goes to odreview.log) every study file gone since the last look,
+    with the time: five studies vanished twice on 2026-12-11 and nothing showed when or why."""
+    known = d / ".known"
+    try:
+        before = set(known.read_text("utf-8").split("\n")) - {""}
+    except OSError:
+        before = set()
+    gone = sorted(before - now)
+    if gone:
+        print(f"studies: vanished since the last look {_dt.datetime.now():%Y-%m-%d %H:%M:%S}: "
+              + ", ".join(gone), flush=True)
+    if gone or now - before:
+        try:
+            known.write_text("\n".join(sorted(now)), "utf-8")
+        except OSError:
+            pass
+
+
 def list_studies() -> list[Study]:
     out = []
-    for p in sorted(studies_dir().glob("*.json")):
+    d = studies_dir()
+    _trail_vanished(d, {p.name for p in d.glob("*.json")})
+    for p in sorted(d.glob("*.json")):
         try:
             out.append(Study.load(p))
         except (OSError, ValueError, TypeError):
